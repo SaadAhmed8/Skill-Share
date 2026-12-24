@@ -8,7 +8,7 @@ import {
   Trash,
 } from '@phosphor-icons/react';
 import { useApp } from '../context/AppContext';
-import { MIN_GPA, guessAcademicFromEmail } from '../lib/validators';
+import { MIN_GPA } from '../lib/validators';
 import { CodeOfConductModal } from './CodeOfConductModal';
 import { toast } from 'sonner';
 
@@ -45,6 +45,8 @@ export function MentorApplicationForm() {
   const [currentStep, setCurrentStep] = useState(1);
   const [showCodeModal, setShowCodeModal] = useState(false);
   const [draftSaved, setDraftSaved] = useState(false);
+  const [isReapplying, setIsReapplying] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -66,7 +68,6 @@ export function MentorApplicationForm() {
   });
 
   const [errors, setErrors] = useState({});
-  const [academicSuggestion, setAcademicSuggestion] = useState(null);
 
   // Load draft or user auto-fill
   useEffect(() => {
@@ -76,11 +77,6 @@ export function MentorApplicationForm() {
         fullName: currentUser.name || prev.fullName,
         email: currentUser.email || prev.email,
       }));
-
-      const suggestion = guessAcademicFromEmail(currentUser.email);
-      if (suggestion) {
-        setAcademicSuggestion(suggestion);
-      }
     }
 
     const savedDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
@@ -127,18 +123,6 @@ export function MentorApplicationForm() {
     });
     setErrors({});
     toast.info('Application draft cleared.');
-  };
-
-  const handleApplySuggestion = () => {
-    if (academicSuggestion) {
-      setFormData((prev) => ({
-        ...prev,
-        department: academicSuggestion.department,
-        year: academicSuggestion.year,
-      }));
-      setAcademicSuggestion(null);
-      toast.success('Applied department and year suggestions!');
-    }
   };
 
   const parsedGPA = parseFloat(formData.gpa);
@@ -227,7 +211,7 @@ export function MentorApplicationForm() {
     setCurrentStep((prev) => Math.max(prev - 1, 1));
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validateStep(4)) {
       toast.error('Please accept all requirements before submitting.');
@@ -241,18 +225,26 @@ export function MentorApplicationForm() {
         return `${day} (${time})`;
       });
 
-    applyAsMentor({
-      department: formData.department,
-      year: parseInt(formData.year, 10),
-      gpa: parseFloat(formData.gpa),
-      subjects: formData.subjects,
-      bio: formData.bio,
-      availability: availabilityArray,
-      phone: formData.phone || null,
-    });
+    setSubmitting(true);
+    try {
+      await applyAsMentor({
+        department: formData.department,
+        year: parseInt(formData.year, 10),
+        gpa: parseFloat(formData.gpa),
+        subjects: formData.subjects,
+        bio: formData.bio,
+        availability: availabilityArray,
+        phone: formData.phone || null,
+      });
 
-    localStorage.removeItem(DRAFT_STORAGE_KEY);
-    toast.success('Application submitted for review!');
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+      setIsReapplying(false);
+      toast.success('Application submitted for review!');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to submit mentor application.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const currentStatus = getMentorStatusForUser(currentUser?.id);
@@ -384,7 +376,13 @@ export function MentorApplicationForm() {
   }
 
   // STATUS SCREEN: Rejected
-  if (currentStatus === 'rejected') {
+  if (currentStatus === 'rejected' && !isReapplying) {
+    const rejectionMessage =
+      mentorRecord?.rejectionReason ||
+      mentorRecord?.rejectReason ||
+      currentUser?.rejectionReason ||
+      'Please verify minimum GPA eligibility (3.0) and specify weekly availability.';
+
     return (
       <div className="max-w-2xl mx-auto py-8 px-4 text-center space-y-4">
         <span className="text-xs font-bold uppercase tracking-wider text-[var(--error)] block">
@@ -398,17 +396,29 @@ export function MentorApplicationForm() {
         <div className="p-4 rounded-[14px] border border-[var(--line)] bg-[var(--snow)] max-w-md mx-auto text-left text-xs">
           <p className="text-[var(--gray-600)] uppercase font-bold text-[10px] mb-1">Admin Feedback:</p>
           <p className="text-[var(--ink)] leading-relaxed">
-            {mentorRecord?.rejectReason || 'Please verify minimum GPA eligibility (3.0) and specify weekly availability.'}
+            {rejectionMessage}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => {
+            if (mentorRecord) {
+              setFormData((prev) => ({
+                ...prev,
+                department: mentorRecord.department || prev.department,
+                year: mentorRecord.year || prev.year,
+                gpa: mentorRecord.gpa ? String(mentorRecord.gpa) : prev.gpa,
+                subjects: mentorRecord.subjects?.length ? mentorRecord.subjects : prev.subjects,
+                bio: mentorRecord.bio || prev.bio,
+              }));
+            }
             resetMentorApplication(mentorRecord?.id);
+            setCurrentStep(1);
+            setIsReapplying(true);
             toast.info('Application form reopened for editing.');
           }}
-          className="px-6 py-2.5 rounded-full bg-[var(--ink)] hover:bg-[var(--green-900)] text-[var(--white)] text-xs font-semibold"
+          className="px-6 py-2.5 rounded-full bg-[var(--ink)] hover:bg-[var(--green-900)] text-[var(--white)] text-xs font-semibold cursor-pointer"
         >
           Re-apply with Updates
         </button>
@@ -467,17 +477,17 @@ export function MentorApplicationForm() {
               }}
               disabled={item.step > currentStep}
               className={`flex items-center gap-2.5 p-2 rounded-full border text-left transition-colors ${isCurrent
-                  ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--white)]'
-                  : isDone
-                    ? 'border-[var(--green-600)] bg-[var(--mint)] text-[var(--green-900)] cursor-pointer'
-                    : 'border-[var(--line)] bg-[var(--snow)] text-[var(--gray-400)] cursor-not-allowed'
+                ? 'border-[var(--ink)] bg-[var(--ink)] text-[var(--white)]'
+                : isDone
+                  ? 'border-[var(--green-600)] bg-[var(--mint)] text-[var(--green-900)] cursor-pointer'
+                  : 'border-[var(--line)] bg-[var(--snow)] text-[var(--gray-400)] cursor-not-allowed'
                 }`}
             >
               <span className={`size-7 rounded-full flex items-center justify-center text-xs font-bold ${isCurrent
-                  ? 'bg-[var(--white)] text-[var(--ink)]'
-                  : isDone
-                    ? 'bg-[var(--green-600)] text-[var(--white)]'
-                    : 'bg-[var(--line)] text-[var(--gray-600)]'
+                ? 'bg-[var(--white)] text-[var(--ink)]'
+                : isDone
+                  ? 'bg-[var(--green-600)] text-[var(--white)]'
+                  : 'bg-[var(--line)] text-[var(--gray-600)]'
                 }`}>
                 {isDone ? <Check className="size-3.5" weight="bold" /> : item.step}
               </span>
@@ -516,7 +526,7 @@ export function MentorApplicationForm() {
                 className="w-full bg-[#EDE8DD] border border-[#11203A]/15 rounded-[6px] px-3.5 py-2 text-xs text-[#11203A]/80 cursor-not-allowed outline-none"
               />
               <p className="text-[11px] text-[#11203A]/60">
-                Verified institutional domain (@neduet.edu.pk)
+                Verified institutional domain (@cloud.neduet.edu.pk)
               </p>
             </div>
 
@@ -541,19 +551,6 @@ export function MentorApplicationForm() {
         {/* STEP 2: ACADEMIC */}
         {currentStep === 2 && (
           <div className="space-y-4">
-            {academicSuggestion && (
-              <div className="p-3 rounded-[6px] bg-[#EDE8DD] border border-[#A86F10]/30 flex items-center justify-between gap-3 text-xs">
-                <span className="text-[#11203A] font-medium">{academicSuggestion.label}</span>
-                <button
-                  type="button"
-                  onClick={handleApplySuggestion}
-                  className="px-3 py-1 rounded-[4px] bg-[#0F2240] text-[#F7F4EE] text-xs font-semibold hover:bg-[#1F3C6B] transition-colors shrink-0"
-                >
-                  Use Suggestion
-                </button>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[#11203A]">
@@ -612,8 +609,8 @@ export function MentorApplicationForm() {
 
                 <div
                   className={`px-3 py-2 rounded-[6px] text-xs font-bold border ${isGpaEligible
-                      ? 'bg-[#5E9680]/15 border-[#5E9680] text-[#5E9680]'
-                      : 'bg-[#B9503A]/15 border-[#B9503A] text-[#B9503A]'
+                    ? 'bg-[#5E9680]/15 border-[#5E9680] text-[#5E9680]'
+                    : 'bg-[#B9503A]/15 border-[#B9503A] text-[#B9503A]'
                     }`}
                 >
                   {isGpaEligible ? 'Eligible (≥ 3.0)' : 'Minimum 3.0 required'}
@@ -648,8 +645,8 @@ export function MentorApplicationForm() {
                       type="button"
                       onClick={() => toggleSubject(subj)}
                       className={`px-3 py-1.5 rounded-[6px] text-xs font-medium border transition-colors cursor-pointer ${isSelected
-                          ? 'bg-[#0F2240] text-[#F7F4EE] border-[#0F2240] font-semibold'
-                          : 'bg-white border-[#11203A]/20 text-[#11203A] hover:bg-[#EDE8DD]'
+                        ? 'bg-[#0F2240] text-[#F7F4EE] border-[#0F2240] font-semibold'
+                        : 'bg-white border-[#11203A]/20 text-[#11203A] hover:bg-[#EDE8DD]'
                         }`}
                     >
                       {subj}
@@ -721,8 +718,8 @@ export function MentorApplicationForm() {
                                 type="button"
                                 onClick={() => toggleSlot(day, slot)}
                                 className={`w-full py-1 px-2 rounded-[4px] text-[11px] font-semibold border transition-colors ${isChecked
-                                    ? 'bg-[#0F2240] text-[#F7F4EE] border-[#0F2240]'
-                                    : 'bg-[#EDE8DD]/50 border-transparent text-[#11203A]/50 hover:bg-[#EDE8DD]'
+                                  ? 'bg-[#0F2240] text-[#F7F4EE] border-[#0F2240]'
+                                  : 'bg-[#EDE8DD]/50 border-transparent text-[#11203A]/50 hover:bg-[#EDE8DD]'
                                   }`}
                               >
                                 {isChecked ? 'Free' : '-'}
@@ -885,9 +882,10 @@ export function MentorApplicationForm() {
           ) : (
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-[6px] bg-[#E0A030] text-[#0A1628] hover:bg-[#A86F10] hover:text-[#F7F4EE] text-xs font-bold cursor-pointer transition-colors"
+              disabled={submitting}
+              className="px-6 py-2.5 rounded-[6px] bg-[#E0A030] text-[#0A1628] hover:bg-[#A86F10] hover:text-[#F7F4EE] disabled:opacity-60 text-xs font-bold cursor-pointer transition-colors"
             >
-              Submit Application
+              {submitting ? 'Submitting...' : 'Submit Application'}
             </button>
           )}
         </div>

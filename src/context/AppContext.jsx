@@ -1,22 +1,56 @@
 // src/context/AppContext.jsx
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
   initialUsers,
   initialMentors,
   initialSessionRequests,
-  initialReviews,
   initialReports,
   initialNotifications,
   initialPlatformFeedback,
 } from '../data/mockData';
 import { generateSeedData } from '../data/seedReviews';
-import { validateUniversityEmail } from '../lib/validators';
+import { validateUniversityEmail, NED_EMAIL_ERROR } from '../lib/validators';
 import { generatePlatformMeetingLink } from '../lib/utils';
 import { getMentorStats as computeMentorStats } from '../lib/mentorStats';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 const AppContext = createContext(null);
 
 const DATA_VERSION = 'v5_khadija_mentor_account';
+const DEFAULT_AVATAR =
+  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80';
+
+function mapSupabaseMentor(row, profileOverride = null) {
+  const joinedProfile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+  const profile = profileOverride || joinedProfile || {};
+  return {
+    id: row.id,
+    userId: row.id,
+    name: profile.full_name || row.full_name || 'NED Mentor',
+    email: profile.email || row.email || '',
+    year: row.year,
+    department: row.department,
+    gpa: Number(row.gpa),
+    subjects: Array.isArray(row.subjects) ? row.subjects : [],
+    bio: row.bio || '',
+    availability: Array.isArray(row.availability) ? row.availability : [],
+    status: row.status || 'pending',
+    rejectionReason: row.rejection_reason || null,
+    rejectReason: row.rejection_reason || null,
+    rating: null,
+    reviewCount: 0,
+    ratingCount: 0,
+    hoursTaught: 0,
+    sessionsCount: 0,
+    responseTime: '< 30 mins',
+    badges: row.status === 'approved' ? ['Verified Mentor'] : ['New Mentor'],
+    isNew: true,
+    suspended: false,
+    resources: [],
+    appliedAt: row.created_at || new Date().toISOString(),
+    avatar: DEFAULT_AVATAR,
+  };
+}
 
 const STORAGE_KEYS = {
   DATA_VERSION: 'skillshare_data_version',
@@ -88,8 +122,12 @@ function getInitialPlatformFeedback() {
 }
 
 export function AppProvider({ children }) {
-  // Current user state (defaults to student-1 or stored)
+  // Auth loading state (waits for Supabase session restore when configured)
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+
+  // Current user state (Supabase auth when configured; localStorage fallback when offline)
   const [currentUser, setCurrentUser] = useState(() => {
+    if (isSupabaseConfigured) return null;
     const saved = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
     if (saved) {
       try {
@@ -98,10 +136,11 @@ export function AppProvider({ children }) {
         console.error('Failed to parse current user from storage', e);
       }
     }
-    return initialUsers[1]; // Zainab Fatima (Student)
+    return initialUsers[1]; // Zainab Fatima (Student) offline fallback
   });
 
   const [users, setUsers] = useState(() => {
+    if (isSupabaseConfigured) return [];
     const savedVersion = localStorage.getItem(STORAGE_KEYS.DATA_VERSION);
     const saved = localStorage.getItem(STORAGE_KEYS.USERS);
     if (savedVersion !== DATA_VERSION) {
@@ -121,6 +160,7 @@ export function AppProvider({ children }) {
   });
 
   const [mentors, setMentors] = useState(() => {
+    if (isSupabaseConfigured) return [];
     const savedVersion = localStorage.getItem(STORAGE_KEYS.DATA_VERSION);
     const saved = localStorage.getItem(STORAGE_KEYS.MENTORS);
     if (savedVersion !== DATA_VERSION) {
@@ -171,13 +211,182 @@ export function AppProvider({ children }) {
     return getInitialPlatformFeedback();
   });
 
+  // Fetch mentors from Supabase joined with profiles
+  const fetchMentors = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return [];
+
+    // Try direct PostgREST foreign-key join first
+    const { data, error } = await supabase
+      .from('mentors')
+      .select('*, profiles(full_name, email, role)');
+
+    if (!error && Array.isArray(data)) {
+      const mapped = data.map((row) => mapSupabaseMentor(row));
+      setMentors(mapped);
+      return mapped;
+    }
+
+    // Fallback if mentors.id references auth.users instead of profiles directly
+    if (error && error.code === 'PGRST200') {
+      const { data: mentorRows, error: mErr } = await supabase
+        .from('mentors')
+        .select('*');
+      if (mErr || !Array.isArray(mentorRows)) {
+        console.error('Failed to load mentors from Supabase:', mErr);
+        return [];
+      }
+      const ids = mentorRows.map((m) => m.id);
+      let profilesById = {};
+      if (ids.length > 0) {
+        const { data: profileRows } = await supabase
+          .from('profiles')
+          .select('id, full_name, email, role')
+          .in('id', ids);
+        if (Array.isArray(profileRows)) {
+          profilesById = Object.fromEntries(profileRows.map((p) => [p.id, p]));
+        }
+      }
+      const mapped = mentorRows.map((row) => mapSupabaseMentor(row, profilesById[row.id]));
+      setMentors(mapped);
+      return mapped;
+    }
+
+    if (error && error.code !== '42501') {
+      console.error('Failed to fetch mentors:', error);
+    }
+    return [];
+  }, []);
+
+  // Load authenticated user's profile and optional mentor row
+  const hydrateUserFromSupabase = useCallback(async (authUser) => {
+    if (!authUser || !supabase) {
+      setCurrentUser(null);
+      return null;
+    }
+
+    const [{ data: profile }, { data: mentorRow }] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id, full_name, email, role')
+        .eq('id', authUser.id)
+        .maybeSingle(),
+      supabase
+        .from('mentors')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle(),
+    ]);
+
+    const profileRole = profile?.role || 'student';
+    const mentorStatus = mentorRow?.status || null;
+    const rejectionReason = mentorRow?.rejection_reason || null;
+
+    // Expose role, mentorStatus, and rejectionReason as the existing UI expects
+    const effectiveRole =
+      profileRole === 'admin'
+        ? 'admin'
+        : mentorStatus === 'approved'
+          ? 'mentor'
+          : profileRole;
+
+    const displayName =
+      profile?.full_name ||
+      authUser.user_metadata?.full_name ||
+      (authUser.email ? authUser.email.split('@')[0] : 'NED Student');
+
+    const hydratedUser = {
+      id: authUser.id,
+      name: displayName,
+      full_name: displayName,
+      email: profile?.email || authUser.email || '',
+      role: effectiveRole,
+      profileRole,
+      mentorStatus,
+      rejectionReason,
+      rejectReason: rejectionReason,
+      avatar: DEFAULT_AVATAR,
+    };
+
+    setCurrentUser(hydratedUser);
+
+    // Load mentors list and profiles count (for admin stats) after authentication
+    await fetchMentors();
+
+    if (effectiveRole === 'admin') {
+      const { data: allProfiles } = await supabase
+        .from('profiles')
+        .select('id, full_name, email, role');
+      if (Array.isArray(allProfiles)) {
+        setUsers(
+          allProfiles.map((p) => ({
+            id: p.id,
+            name: p.full_name || p.email,
+            email: p.email,
+            role: p.role || 'student',
+            avatar: DEFAULT_AVATAR,
+          }))
+        );
+      }
+    }
+
+    return hydratedUser;
+  }, [fetchMentors]);
+
+  // Restore Supabase session on mount and subscribe to auth state changes
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session } }) => {
+        if (!mounted) return;
+        if (session?.user) {
+          await hydrateUserFromSupabase(session.user);
+        } else {
+          setCurrentUser(null);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to restore Supabase session:', err);
+      })
+      .finally(() => {
+        if (mounted) setAuthLoading(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        setCurrentUser(null);
+        setMentors([]);
+        setUsers([]);
+        setAuthLoading(false);
+        return;
+      }
+      if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        setTimeout(() => {
+          if (mounted) hydrateUserFromSupabase(session.user);
+        }, 0);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
+  }, [hydrateUserFromSupabase]);
+
   // Mark data version updated in storage
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.DATA_VERSION, DATA_VERSION);
   }, []);
 
-  // Save changes to localStorage
+  // Save offline-fallback changes to localStorage (skip auth/mentors when Supabase is active)
   useEffect(() => {
+    if (isSupabaseConfigured) return;
     if (currentUser) {
       localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
     } else {
@@ -186,10 +395,12 @@ export function AppProvider({ children }) {
   }, [currentUser]);
 
   useEffect(() => {
+    if (isSupabaseConfigured) return;
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
   }, [users]);
 
   useEffect(() => {
+    if (isSupabaseConfigured) return;
     localStorage.setItem(STORAGE_KEYS.MENTORS, JSON.stringify(mentors));
   }, [mentors]);
 
@@ -218,8 +429,24 @@ export function AppProvider({ children }) {
   }, [platformFeedback]);
 
   // Auth: Log in
-  const logIn = (email, password) => {
+  const logIn = async (email, password) => {
     const cleanEmail = (email || '').trim().toLowerCase();
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+
+      if (error) {
+        throw new Error(error.message || 'Invalid email or password.');
+      }
+
+      const hydrated = await hydrateUserFromSupabase(data.user);
+      return hydrated;
+    }
+
+    // Offline mock fallback
     const found = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (!found) {
       throw new Error('No user found with this university email.');
@@ -228,12 +455,83 @@ export function AppProvider({ children }) {
     return found;
   };
 
-  // Auth: Sign up
-  const signUp = ({ name, email, password }) => {
+  // Auth: Sign up (supports signUp(fullName, email, password) or signUp({ name/fullName, email, password }))
+  const signUp = async (fullNameOrObj, emailArg, passwordArg) => {
+    const { fullName, email, password } =
+      typeof fullNameOrObj === 'object' && fullNameOrObj !== null
+        ? {
+          fullName: fullNameOrObj.fullName || fullNameOrObj.name,
+          email: fullNameOrObj.email,
+          password: fullNameOrObj.password,
+        }
+        : { fullName: fullNameOrObj, email: emailArg, password: passwordArg };
+
+    const cleanName = (fullName || '').trim();
     const cleanEmail = (email || '').trim().toLowerCase();
-    if (!validateUniversityEmail(cleanEmail)) {
-      throw new Error('Must use a valid university email ending with .edu.pk');
+
+    if (!cleanName) {
+      throw new Error('Please enter your full name.');
     }
+
+    if (!validateUniversityEmail(cleanEmail)) {
+      throw new Error(NED_EMAIL_ERROR);
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          data: { full_name: cleanName },
+        },
+      });
+
+      if (error) {
+        throw new Error(error.message || 'Could not create account.');
+      }
+
+      // Supabase returns empty identities array when email is already registered and confirmation is on
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        throw new Error('An account with this email already exists.');
+      }
+
+      const authUser = data?.user;
+      if (!authUser) {
+        throw new Error('Sign up did not return a user record.');
+      }
+
+      // Insert into profiles table (ignore 23505 if a DB trigger already created the row)
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .insert({
+          id: authUser.id,
+          full_name: cleanName,
+          email: cleanEmail,
+          role: 'student',
+        });
+
+      if (profileError && profileError.code !== '23505') {
+        throw new Error(profileError.message || 'Could not save user profile.');
+      }
+
+      if (data.session) {
+        const hydrated = await hydrateUserFromSupabase(authUser);
+        return hydrated;
+      }
+
+      return {
+        id: authUser.id,
+        name: cleanName,
+        full_name: cleanName,
+        email: cleanEmail,
+        role: 'student',
+        mentorStatus: null,
+        rejectionReason: null,
+        requiresEmailConfirmation: true,
+      };
+    }
+
+    // Offline mock fallback
     const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (existing) {
       throw new Error('An account with this university email already exists.');
@@ -241,10 +539,13 @@ export function AppProvider({ children }) {
 
     const newUser = {
       id: `u-${Date.now()}`,
-      name: name.trim(),
+      name: cleanName,
+      full_name: cleanName,
       email: cleanEmail,
       role: 'student',
-      avatar: `https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80`,
+      mentorStatus: null,
+      rejectionReason: null,
+      avatar: DEFAULT_AVATAR,
     };
 
     setUsers((prev) => [...prev, newUser]);
@@ -253,13 +554,21 @@ export function AppProvider({ children }) {
   };
 
   const loginAs = (userId) => {
+    if (isSupabaseConfigured) return;
     const found = users.find((u) => u.id === userId);
     if (found) {
       setCurrentUser(found);
     }
   };
 
-  const logout = () => {
+  const logout = async () => {
+    if (isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut();
+      setCurrentUser(null);
+      setMentors([]);
+      setUsers([]);
+      return;
+    }
     setCurrentUser(null);
   };
 
@@ -298,19 +607,74 @@ export function AppProvider({ children }) {
 
   const getMentorStatusForUser = (userId) => {
     if (!userId) return null;
-    const mentorRecord = mentors.find((m) => m.userId === userId || m.email === currentUser?.email);
-    return mentorRecord ? mentorRecord.status : null;
+    const mentorRecord = mentors.find(
+      (m) => m.id === userId || m.userId === userId || (currentUser?.id === userId && m.email === currentUser?.email)
+    );
+    if (mentorRecord) return mentorRecord.status;
+    if (currentUser?.id === userId && currentUser.mentorStatus) {
+      return currentUser.mentorStatus;
+    }
+    return null;
   };
 
   const getMentorForUser = (userId) => {
     if (!userId) return null;
-    return mentors.find((m) => m.userId === userId || m.email === currentUser?.email) || null;
+    return (
+      mentors.find(
+        (m) => m.id === userId || m.userId === userId || (currentUser?.id === userId && m.email === currentUser?.email)
+      ) || null
+    );
   };
 
   // Mentor apply & approval
-  const applyAsMentor = (applicationData) => {
+  const applyAsMentor = async (applicationData) => {
     if (!currentUser) throw new Error('Must be logged in to apply as a mentor.');
 
+    if (isSupabaseConfigured && supabase) {
+      const payload = {
+        id: currentUser.id,
+        year: parseInt(applicationData.year, 10),
+        department: applicationData.department,
+        gpa: parseFloat(applicationData.gpa),
+        subjects: applicationData.subjects,
+        bio: applicationData.bio,
+        availability: applicationData.availability,
+        status: 'pending',
+        rejection_reason: null,
+      };
+
+      const { data, error } = await supabase
+        .from('mentors')
+        .upsert(payload, { onConflict: 'id' })
+        .select()
+        .single();
+
+      if (error) {
+        throw new Error(error.message || 'Could not submit mentor application.');
+      }
+
+      const mapped = mapSupabaseMentor(data, {
+        full_name: currentUser.name,
+        email: currentUser.email,
+        role: currentUser.profileRole || 'student',
+      });
+
+      setCurrentUser((prev) =>
+        prev
+          ? {
+            ...prev,
+            mentorStatus: 'pending',
+            rejectionReason: null,
+            rejectReason: null,
+          }
+          : prev
+      );
+
+      await fetchMentors();
+      return mapped;
+    }
+
+    // Offline mock fallback
     const existingIndex = mentors.findIndex(
       (m) => m.userId === currentUser.id || m.email === currentUser.email
     );
@@ -329,8 +693,10 @@ export function AppProvider({ children }) {
       badges: ["New Mentor"],
       isNew: true,
       status: 'pending',
+      rejectionReason: null,
+      rejectReason: null,
       appliedAt: new Date().toISOString(),
-      avatar: currentUser.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+      avatar: currentUser.avatar || DEFAULT_AVATAR,
       suspended: false,
       resources: [],
       ...applicationData,
@@ -350,16 +716,40 @@ export function AppProvider({ children }) {
   };
 
   const resetMentorApplication = (mentorId) => {
+    if (isSupabaseConfigured) return;
     setMentors((prev) => prev.filter((m) => m.id !== mentorId && m.userId !== currentUser?.id));
   };
 
-  const approveMentor = (mentorId) => {
+  const approveMentor = async (mentorId) => {
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('mentors')
+        .update({ status: 'approved', rejection_reason: null })
+        .eq('id', mentorId);
+
+      if (error) {
+        throw new Error(error.message || 'Failed to approve mentor application.');
+      }
+
+      await fetchMentors();
+
+      addNotification({
+        userId: mentorId,
+        title: 'Mentor Application Approved!',
+        message: 'Congratulations! Your mentor profile has been approved and is now live.',
+        type: 'mentor_approved',
+        link: '/dashboard',
+      });
+      return;
+    }
+
+    // Offline mock fallback
     let applicantUserId = null;
     setMentors((prev) =>
       prev.map((m) => {
         if (m.id === mentorId) {
           applicantUserId = m.userId;
-          return { ...m, status: 'approved' };
+          return { ...m, status: 'approved', rejectionReason: null, rejectReason: null };
         }
         return m;
       })
@@ -383,13 +773,36 @@ export function AppProvider({ children }) {
     }
   };
 
-  const rejectMentor = (mentorId, reason = '') => {
+  const rejectMentor = async (mentorId, reason = '') => {
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('mentors')
+        .update({ status: 'rejected', rejection_reason: reason })
+        .eq('id', mentorId);
+
+      if (error) {
+        throw new Error(error.message || 'Failed to reject mentor application.');
+      }
+
+      await fetchMentors();
+
+      addNotification({
+        userId: mentorId,
+        title: 'Application Update',
+        message: `Your mentor application was not approved: ${reason}`,
+        type: 'mentor_rejected',
+        link: '/become-a-mentor',
+      });
+      return;
+    }
+
+    // Offline mock fallback
     let applicantUserId = null;
     setMentors((prev) =>
       prev.map((m) => {
         if (m.id === mentorId) {
           applicantUserId = m.userId;
-          return { ...m, status: 'rejected', rejectReason: reason };
+          return { ...m, status: 'rejected', rejectionReason: reason, rejectReason: reason };
         }
         return m;
       })
@@ -401,7 +814,7 @@ export function AppProvider({ children }) {
         title: 'Application Update',
         message: `Your mentor application was not approved: ${reason}`,
         type: 'mentor_rejected',
-        link: '/auth?tab=mentor',
+        link: '/become-a-mentor',
       });
     }
   };
@@ -414,7 +827,16 @@ export function AppProvider({ children }) {
   };
 
   // Phase 5: Update mentor weekly availability
-  const updateAvailability = (mentorId, newAvailability) => {
+  const updateAvailability = async (mentorId, newAvailability) => {
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('mentors')
+        .update({ availability: newAvailability })
+        .eq('id', mentorId);
+      if (error) {
+        console.error('Failed to update availability in Supabase:', error);
+      }
+    }
     setMentors((prev) =>
       prev.map((m) => (m.id === mentorId ? { ...m, availability: newAvailability } : m))
     );
@@ -1105,6 +1527,9 @@ export function AppProvider({ children }) {
   return (
     <AppContext.Provider
       value={{
+        authLoading,
+        isSupabaseConfigured,
+        refreshMentors: fetchMentors,
         currentUser,
         setCurrentUser,
         users,

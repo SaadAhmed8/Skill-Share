@@ -14,8 +14,8 @@ export function DashboardPage() {
 
   const mentorRecord = currentUser
     ? mentors.find(
-        (m) => m.userId === currentUser.id || m.email === currentUser.email
-      )
+      (m) => m.userId === currentUser.id || m.email === currentUser.email
+    )
     : null;
 
   const isApprovedMentor =
@@ -81,17 +81,19 @@ export function DashboardPage() {
   // Case 4: Pending or rejected applicant
   if (isPendingOrRejected) {
     const appIsPending = mentorRecord.status === 'pending';
-    const rejectionReason = mentorRecord?.rejectReason;
+    const rejectionReason =
+      mentorRecord?.rejectionReason ||
+      mentorRecord?.rejectReason ||
+      currentUser?.rejectionReason;
 
     return (
       <SectionWrapper variant="light" containerClassName="py-20 text-center">
         <div className="max-w-md mx-auto space-y-4">
           <span
-            className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-              appIsPending
+            className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${appIsPending
                 ? 'bg-[var(--mint)] text-[var(--green-900)]'
                 : 'bg-red-50 text-[var(--error)] border border-red-200'
-            }`}
+              }`}
           >
             Application Status: {mentorRecord.status}
           </span>

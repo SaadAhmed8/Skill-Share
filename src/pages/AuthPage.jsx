@@ -7,16 +7,28 @@ import { useApp } from '../context/AppContext';
 
 export function AuthPage() {
   const [searchParams] = useSearchParams();
-  const { currentUser } = useApp();
+  const { currentUser, authLoading } = useApp();
 
   // If user specifically opened ?tab=mentor, redirect cleanly to /become-a-mentor
   if (searchParams.get('tab') === 'mentor') {
     return <Navigate to="/become-a-mentor" replace />;
   }
 
-  // If already logged in, redirect away
+  if (authLoading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center text-sm text-[var(--gray-600)]">
+        Loading...
+      </div>
+    );
+  }
+
+  // If already logged in, redirect away by role
   if (currentUser) {
-    if (currentUser.role === 'admin' || currentUser.role === 'mentor') {
+    if (
+      currentUser.role === 'admin' ||
+      currentUser.role === 'mentor' ||
+      currentUser.mentorStatus === 'approved'
+    ) {
       return <Navigate to="/dashboard" replace />;
     }
     return <Navigate to="/mentors" replace />;
@@ -58,7 +70,7 @@ export function AuthPage() {
               <div className="py-3.5">
                 <h3 className="font-bold text-sm text-[var(--ink)]">Verified NED Community</h3>
                 <p className="text-xs text-[var(--gray-600)] mt-1 leading-relaxed">
-                  Registration requires a valid @neduet.edu.pk email. You interact exclusively with genuine university peers and seniors.
+                  Registration requires a valid @cloud.neduet.edu.pk email. You interact exclusively with genuine university peers and seniors.
                 </p>
               </div>
 

@@ -19,8 +19,8 @@ export const HELP_INTENTS = [
   {
     id: 'how-to-signup',
     keywords: ['sign up', 'signup', 'register', 'account', 'email', 'domain', 'join', 'kaise banau'],
-    answer: 'Sign up requires a valid NED student email ending in @neduet.edu.pk. Select whether you are a junior seeking guidance or applying as a senior mentor.',
-    actions: [{ label: 'Open Sign Up', path: '/auth' }],
+    answer: 'Sign up requires your NED student email: your name followed by 7 digits, then @cloud.neduet.edu.pk (example: hasan4801212@cloud.neduet.edu.pk). Once registered, you can book sessions or apply to become a senior mentor.',
+    actions: [{ label: 'Open Sign Up', path: '/auth?tab=signup' }],
   },
   {
     id: 'find-mentor',

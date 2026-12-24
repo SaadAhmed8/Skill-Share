@@ -61,9 +61,13 @@ export function AdminDashboard() {
   const flaggedMessages = getFlaggedMessages();
   const demandBySubject = getDemandBySubject();
 
-  const handleApprove = (mentorId) => {
-    approveMentor(mentorId);
-    toast.success('Mentor application approved and profile published.');
+  const handleApprove = async (mentorId) => {
+    try {
+      await approveMentor(mentorId);
+      toast.success('Mentor application approved and profile published.');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to approve mentor application.');
+    }
   };
 
   const handleOpenReject = (mentorId) => {
@@ -72,15 +76,19 @@ export function AdminDashboard() {
     setRejectDialogOpen(true);
   };
 
-  const handleConfirmReject = (e) => {
+  const handleConfirmReject = async (e) => {
     e.preventDefault();
     if (!rejectReason.trim() || rejectReason.trim().length < 10) {
       toast.error('Rejection reason must be at least 10 characters.');
       return;
     }
-    rejectMentor(rejectingMentorId, rejectReason.trim());
-    setRejectDialogOpen(false);
-    toast.info('Mentor application rejected with feedback.');
+    try {
+      await rejectMentor(rejectingMentorId, rejectReason.trim());
+      setRejectDialogOpen(false);
+      toast.info('Mentor application rejected with feedback.');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to reject mentor application.');
+    }
   };
 
   const handleResolveReport = (reportId) => {

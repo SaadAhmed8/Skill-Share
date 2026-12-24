@@ -1,8 +1,12 @@
 // src/lib/validators.js
 
-// Allowed NED student email domain (single source of truth)
-// verify exact NED student email domain
-export const ALLOWED_EMAIL_DOMAIN = 'neduet.edu.pk';
+// NED student email regex (single source of truth)
+// Lowercase and trim email before testing
+export const NED_EMAIL_REGEX = /^[a-z]+[0-9]{7}@cloud\.neduet\.edu\.pk$/i;
+
+export const NED_EMAIL_ERROR =
+  'Use your NED email: your name followed by 7 digits, then @cloud.neduet.edu.pk (example: hasan4801212@cloud.neduet.edu.pk)';
+
 export const MIN_GPA = 3.0;
 
 export const SENSITIVE_KEYWORDS = [
@@ -19,15 +23,21 @@ export const SENSITIVE_KEYWORDS = [
 ];
 
 /**
- * Validates that an email ends with the allowed university domain (neduet.edu.pk or subdomain)
+ * Validates that an email matches the NED student email format:
+ * name + 7 digits + @cloud.neduet.edu.pk
  */
 export function validateUniversityEmail(email) {
   if (!email || typeof email !== 'string') return false;
-  const trimmed = email.trim().toLowerCase();
-  const atParts = trimmed.split('@');
-  if (atParts.length !== 2) return false;
-  const domain = atParts[1];
-  return domain === ALLOWED_EMAIL_DOMAIN || domain.endsWith('.' + ALLOWED_EMAIL_DOMAIN);
+  const normalized = email.trim().toLowerCase();
+  return NED_EMAIL_REGEX.test(normalized);
+}
+
+/**
+ * Basic email syntax check (used on Log in to allow admin accounts created in Supabase)
+ */
+export function isValidEmailSyntax(email) {
+  if (!email || typeof email !== 'string') return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim().toLowerCase());
 }
 
 /**
@@ -47,57 +57,9 @@ export function getPasswordStrength(password) {
 }
 
 /**
- * Auto-detect department and batch/year hints from NED student email
- * e.g., 'ct-22089@neduet.edu.pk' -> department 'Computer Science', batch '22' -> Year 4
- * e.g., 'se-23012@neduet.edu.pk' -> department 'Software Engineering', Year 3
+ * The 7 digits in @cloud.neduet.edu.pk emails are not a reliable source of
+ * department or batch, so this returns null and never pre-selects anything.
  */
-export function guessAcademicFromEmail(email) {
-  if (!email || typeof email !== 'string') return null;
-  const username = email.split('@')[0].toLowerCase();
-
-  const deptMap = {
-    ct: 'Computer Science',
-    cs: 'Computer Science',
-    se: 'Software Engineering',
-    ee: 'Electrical Engineering',
-    el: 'Electronics Engineering',
-    tc: 'Telecommunication Engineering',
-    ce: 'Civil Engineering',
-    me: 'Mechanical Engineering',
-    te: 'Textile Engineering',
-    ch: 'Chemical Engineering',
-    be: 'Bio-Medical Engineering',
-    im: 'Industrial & Manufacturing',
-  };
-
-  let detectedDept = null;
-  let detectedYear = null;
-
-  for (const [key, deptName] of Object.entries(deptMap)) {
-    const regex = new RegExp(`(^|[^a-z])${key}([^a-z]|$)`, 'i');
-    if (regex.test(username)) {
-      detectedDept = deptName;
-      break;
-    }
-  }
-
-  const batchMatch = username.match(/(?:22|23|24|25|26)/);
-  if (batchMatch) {
-    const batch = batchMatch[0];
-    if (batch === '22') detectedYear = 4;
-    else if (batch === '23') detectedYear = 3;
-    else if (batch === '24') detectedYear = 2;
-    else if (batch === '25') detectedYear = 1;
-    else if (batch === '26') detectedYear = 1;
-  }
-
-  if (detectedDept || detectedYear) {
-    return {
-      department: detectedDept || 'Computer Science',
-      year: detectedYear || 3,
-      label: `Looks like ${detectedDept || 'Computer Science'}${detectedYear ? `, Year ${detectedYear}` : ''}. Use this?`,
-    };
-  }
-
+export function guessAcademicFromEmail() {
   return null;
 }

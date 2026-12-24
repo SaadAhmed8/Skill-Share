@@ -15,7 +15,7 @@ import { Logo } from './Logo';
 import { cn } from '../lib/utils';
 
 export function Navbar() {
-  const { currentUser, logout, loginAs, users, getMentorStatusForUser } = useApp();
+  const { currentUser, logout, loginAs, users, getMentorStatusForUser, isSupabaseConfigured } = useApp();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -148,30 +148,32 @@ export function Navbar() {
                       <span>My Sessions</span>
                     </Link>
 
-                    <div className="border-t border-[var(--line)] my-1 pt-1">
-                      <div className="px-3 py-1 text-[10px] text-[var(--gray-600)] uppercase font-bold">
-                        Switch Demo Role
+                    {!isSupabaseConfigured && users.length > 0 && (
+                      <div className="border-t border-[var(--line)] my-1 pt-1">
+                        <div className="px-3 py-1 text-[10px] text-[var(--gray-600)] uppercase font-bold">
+                          Switch Demo Role
+                        </div>
+                        {users.map((u) => (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => {
+                              loginAs(u.id);
+                              setProfileOpen(false);
+                            }}
+                            className={cn(
+                              'w-full flex items-center justify-between px-3 py-1.5 rounded-full text-left transition-colors cursor-pointer',
+                              currentUser.id === u.id
+                                ? 'bg-[var(--ink)] text-[var(--white)] font-semibold'
+                                : 'text-[var(--gray-600)] hover:bg-[var(--snow)] hover:text-[var(--ink)]'
+                            )}
+                          >
+                            <span className="truncate">{u.name}</span>
+                            <span className="text-[10px] uppercase opacity-75">{u.role}</span>
+                          </button>
+                        ))}
                       </div>
-                      {users.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => {
-                            loginAs(u.id);
-                            setProfileOpen(false);
-                          }}
-                          className={cn(
-                            'w-full flex items-center justify-between px-3 py-1.5 rounded-full text-left transition-colors cursor-pointer',
-                            currentUser.id === u.id
-                              ? 'bg-[var(--ink)] text-[var(--white)] font-semibold'
-                              : 'text-[var(--gray-600)] hover:bg-[var(--snow)] hover:text-[var(--ink)]'
-                          )}
-                        >
-                          <span className="truncate">{u.name}</span>
-                          <span className="text-[10px] uppercase opacity-75">{u.role}</span>
-                        </button>
-                      ))}
-                    </div>
+                    )}
 
                     <div className="border-t border-[var(--line)] mt-1 pt-1">
                       <button

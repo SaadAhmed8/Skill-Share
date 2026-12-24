@@ -114,6 +114,7 @@ function TileStrip() {
 export function LandingPage() {
   const {
     currentUser,
+    authLoading,
     mentors,
     reviews,
     sessionRequests,
@@ -160,7 +161,7 @@ export function LandingPage() {
     },
     {
       q: 'How do I sign up for an account?',
-      a: 'Sign up requires a valid NED student email ending in @neduet.edu.pk. Select whether you are a junior seeking guidance or applying as a senior mentor.',
+      a: 'Use your NED email: your name followed by 7 digits, then @cloud.neduet.edu.pk (example: hasan4801212@cloud.neduet.edu.pk). After signing up, you can browse mentors or apply to become a senior mentor.',
     },
     {
       q: 'How does mentor ranking work?',
@@ -175,6 +176,15 @@ export function LandingPage() {
       a: 'Senior NED students with a minimum CGPA of 3.0 can apply. You will select your strong subjects, upload an unofficial transcript verification, and accept the code of conduct.',
     },
   ];
+
+  // Wait for async auth session before choosing entry screen vs logged-in home
+  if (authLoading) {
+    return (
+      <div className="min-h-[calc(100vh-80px)] flex items-center justify-center bg-[var(--white)] text-sm text-[var(--gray-600)]">
+        Loading...
+      </div>
+    );
+  }
 
   // -------------------------------------------------------------
   // 1. LOGGED-OUT ENTRY SCREEN
@@ -201,7 +211,7 @@ export function LandingPage() {
             </div>
 
             <div className="lg:col-span-5 flex justify-center lg:justify-end w-full">
-              <AuthCard initialTab="signin" />
+              <AuthCard initialTab="login" />
             </div>
           </div>
 

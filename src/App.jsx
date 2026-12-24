@@ -18,10 +18,17 @@ import { HelpChat } from './components/HelpChat';
 import { Toaster } from 'sonner';
 import { useApp } from './context/AppContext';
 
-// Protected route: requires auth, saves target path
+// Protected route: requires auth, waits for async Supabase session, saves target path
 function RequireAuth({ children }) {
-  const { currentUser } = useApp();
+  const { currentUser, authLoading } = useApp();
   const location = useLocation();
+  if (authLoading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center text-sm text-[var(--gray-600)]">
+        Loading...
+      </div>
+    );
+  }
   if (!currentUser) {
     return <Navigate to="/" state={{ from: location.pathname }} replace />;
   }

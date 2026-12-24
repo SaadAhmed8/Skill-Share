@@ -12,24 +12,28 @@ import { CodeOfConductModal } from './CodeOfConductModal';
 import { useApp } from '../context/AppContext';
 import {
   validateUniversityEmail,
+  isValidEmailSyntax,
   getPasswordStrength,
-  ALLOWED_EMAIL_DOMAIN,
+  NED_EMAIL_ERROR,
 } from '../lib/validators';
 import { toast } from 'sonner';
 
 export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentorLink = true }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { logIn, signUp, users } = useApp();
+  const { logIn, signUp, users, isSupabaseConfigured } = useApp();
 
-  const [activeTab, setActiveTab] = useState(initialTab);
-  const [showDemoDetails, setShowDemoDetails] = useState(false);
+  const normalizedInitialTab = initialTab === 'signup' ? 'signup' : 'login';
+  const [activeTab, setActiveTab] = useState(normalizedInitialTab);
+  const [showAdminNote, setShowAdminNote] = useState(false);
 
   // State: Login Form
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [loginError, setLoginError] = useState('');
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
 
   // State: Sign Up Form
   const [signupName, setSignupName] = useState('');
@@ -40,16 +44,18 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
   const [agreeCode, setAgreeCode] = useState(false);
   const [showCodeModal, setShowCodeModal] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [signupError, setSignupError] = useState('');
+  const [signupNotice, setSignupNotice] = useState('');
+  const [signupSubmitting, setSignupSubmitting] = useState(false);
 
   const strength = getPasswordStrength(signupPassword);
   const isEmailValidDomain = !signupEmail || validateUniversityEmail(signupEmail);
 
-  // Quick Demo Account Filler
-  const handleUseDemo = (email, role) => {
-    setLoginEmail(email);
-    setLoginPassword('Password123');
-    toast.info(`Filled credentials for ${role} (${email})`);
-  };
+  // Offline fallback admin account (only used when Supabase env vars are missing)
+  const offlineAdmin = !isSupabaseConfigured
+    ? users.find((u) => u.role === 'admin')
+    : null;
+  const showDemoAdminNote = isSupabaseConfigured || Boolean(offlineAdmin);
 
   const handleSuccessfulAuth = (user) => {
     if (onAuthSuccess) {
@@ -65,66 +71,108 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
       return;
     }
 
-    if (user.role === 'admin' || user.role === 'mentor') {
+    if (
+      user.role === 'admin' ||
+      user.role === 'mentor' ||
+      user.mentorStatus === 'approved'
+    ) {
       navigate('/dashboard', { replace: true });
     } else {
       navigate('/mentors', { replace: true });
     }
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    if (!loginEmail.trim()) {
-      toast.error('Please enter your NED university email.');
+    setLoginError('');
+
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      const msg = 'Please enter your email address.';
+      setLoginError(msg);
+      toast.error(msg);
       return;
     }
-    if (!validateUniversityEmail(loginEmail)) {
-      toast.error(`University email must end with ${ALLOWED_EMAIL_DOMAIN}`);
+    // Allow admin login (created in Supabase) to bypass NED_EMAIL_REGEX on Log in only
+    if (!isValidEmailSyntax(cleanEmail)) {
+      const msg = 'Please enter a valid email address.';
+      setLoginError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (!loginPassword) {
+      const msg = 'Please enter your password.';
+      setLoginError(msg);
+      toast.error(msg);
       return;
     }
 
+    setLoginSubmitting(true);
     try {
-      const user = logIn(loginEmail, loginPassword);
+      const user = await logIn(cleanEmail, loginPassword);
       toast.success(`Welcome back, ${user.name}!`);
       handleSuccessfulAuth(user);
     } catch (err) {
-      toast.error(err.message || 'Login failed.');
+      const msg = err?.message || 'Login failed.';
+      setLoginError(msg);
+      toast.error(msg);
+    } finally {
+      setLoginSubmitting(false);
     }
   };
 
-  const handleSignupSubmit = (e) => {
+  const handleSignupSubmit = async (e) => {
     e.preventDefault();
+    setSignupError('');
+    setSignupNotice('');
+
     if (!signupName.trim()) {
-      toast.error('Please enter your full name.');
+      const msg = 'Please enter your full name.';
+      setSignupError(msg);
+      toast.error(msg);
       return;
     }
     if (!signupEmail.trim() || !validateUniversityEmail(signupEmail)) {
-      toast.error(`A valid university email ending with ${ALLOWED_EMAIL_DOMAIN} is required.`);
+      setSignupError(NED_EMAIL_ERROR);
+      toast.error(NED_EMAIL_ERROR);
       return;
     }
     if (signupPassword.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+      const msg = 'Password must be at least 6 characters.';
+      setSignupError(msg);
+      toast.error(msg);
       return;
     }
     if (signupPassword !== signupConfirm) {
-      toast.error('Passwords do not match.');
+      const msg = 'Passwords do not match.';
+      setSignupError(msg);
+      toast.error(msg);
       return;
     }
     if (!agreeCode) {
-      toast.error('You must agree to the Code of Conduct to register.');
+      const msg = 'You must agree to the Code of Conduct to register.';
+      setSignupError(msg);
+      toast.error(msg);
       return;
     }
 
+    setSignupSubmitting(true);
     try {
-      const user = signUp({
-        name: signupName,
-        email: signupEmail,
-        password: signupPassword,
-      });
+      const user = await signUp(signupName.trim(), signupEmail.trim().toLowerCase(), signupPassword);
+      if (user?.requiresEmailConfirmation) {
+        const msg = 'Account created! Please check your NED email to confirm your account before signing in.';
+        setSignupNotice(msg);
+        toast.success(msg);
+        return;
+      }
       toast.success(`Account created successfully! Welcome, ${user.name}.`);
       handleSuccessfulAuth(user);
     } catch (err) {
-      toast.error(err.message || 'Registration failed.');
+      const msg = err?.message || 'Registration failed.';
+      setSignupError(msg);
+      toast.error(msg);
+    } finally {
+      setSignupSubmitting(false);
     }
   };
 
@@ -160,18 +208,29 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-3.5 text-left">
+            {loginError && (
+              <div className="p-3 rounded-[14px] border border-[var(--error)]/40 bg-red-50 text-xs text-[var(--error)] font-medium">
+                {loginError}
+              </div>
+            )}
+
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[var(--ink)]">
                 NED University Email <span className="text-[var(--error)]">*</span>
               </label>
               <input
                 type="email"
-                placeholder="student@neduet.edu.pk"
+                placeholder="hasan4801212@cloud.neduet.edu.pk"
                 value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
+                onChange={(e) => {
+                  setLoginEmail(e.target.value);
+                  if (loginError) setLoginError('');
+                }}
                 className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none"
               />
-              <p className="text-[11px] text-[var(--gray-600)]">Must end with @neduet.edu.pk</p>
+              <p className="text-[11px] text-[var(--gray-600)] leading-snug">
+                {NED_EMAIL_ERROR}
+              </p>
             </div>
 
             <div className="space-y-1">
@@ -192,7 +251,10 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
                   type={showLoginPassword ? 'text' : 'password'}
                   placeholder="••••••••"
                   value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value);
+                    if (loginError) setLoginError('');
+                  }}
                   className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 pr-10 text-xs text-[var(--ink)] outline-none"
                 />
                 <button
@@ -219,43 +281,53 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
 
             <button
               type="submit"
-              className="w-full py-3 rounded-full bg-[var(--ink)] hover:bg-[#222222] text-[var(--white)] text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+              disabled={loginSubmitting}
+              className="w-full py-3 rounded-full bg-[var(--ink)] hover:bg-[#222222] disabled:opacity-60 text-[var(--white)] text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
             >
-              <span>Sign In</span>
+              <span>{loginSubmitting ? 'Signing In...' : 'Sign In'}</span>
               <ArrowRight className="size-3.5" weight="bold" />
             </button>
           </form>
 
-          {/* Demo Accounts Helper Box (Collapsed by default per spec 1.2) */}
-          <div className="rounded-[14px] border border-[var(--line)] bg-[var(--snow)] p-3 text-xs text-left">
-            <button
-              type="button"
-              onClick={() => setShowDemoDetails(!showDemoDetails)}
-              className="w-full flex items-center justify-between text-left font-semibold text-[var(--ink)] cursor-pointer"
-            >
-              <span>Demo Accounts (Instant Fill)</span>
-              <CaretDown className={`size-3.5 transition-transform ${showDemoDetails ? 'rotate-180' : ''}`} weight="bold" />
-            </button>
+          {/* Small collapsed Demo admin note */}
+          {showDemoAdminNote && (
+            <div className="rounded-[14px] border border-[var(--line)] bg-[var(--snow)] p-3 text-xs text-left">
+              <button
+                type="button"
+                onClick={() => setShowAdminNote(!showAdminNote)}
+                className="w-full flex items-center justify-between text-left font-semibold text-[var(--ink)] cursor-pointer"
+              >
+                <span>Demo admin</span>
+                <CaretDown className={`size-3.5 transition-transform ${showAdminNote ? 'rotate-180' : ''}`} weight="bold" />
+              </button>
 
-            {showDemoDetails && (
-              <div className="pt-2 space-y-1.5 border-t border-[var(--line)] mt-2">
-                {users.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => handleUseDemo(u.email, u.role)}
-                    className="w-full flex items-center justify-between p-1.5 rounded-[8px] bg-[var(--white)] border border-[var(--line)] hover:border-[var(--ink)] transition-colors text-left cursor-pointer"
-                  >
-                    <div>
-                      <p className="font-semibold text-[var(--ink)] text-[11px]">{u.name}</p>
-                      <p className="text-[10px] text-[var(--gray-600)]">{u.email}</p>
-                    </div>
-                    <span className="text-[10px] uppercase font-bold text-[var(--green-600)]">{u.role}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              {showAdminNote && (
+                <div className="pt-2 border-t border-[var(--line)] mt-2 text-[11px] text-[var(--gray-600)] leading-relaxed">
+                  {offlineAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginEmail(offlineAdmin.email);
+                        setLoginPassword('Password123');
+                        toast.info(`Filled offline admin credentials (${offlineAdmin.email})`);
+                      }}
+                      className="w-full flex items-center justify-between p-1.5 rounded-[8px] bg-[var(--white)] border border-[var(--line)] hover:border-[var(--ink)] transition-colors text-left cursor-pointer"
+                    >
+                      <div>
+                        <p className="font-semibold text-[var(--ink)] text-[11px]">{offlineAdmin.name}</p>
+                        <p className="text-[10px] text-[var(--gray-600)]">{offlineAdmin.email}</p>
+                      </div>
+                      <span className="text-[10px] uppercase font-bold text-[var(--green-600)]">admin</span>
+                    </button>
+                  ) : (
+                    <p>
+                      Administrators can sign in directly above using the admin account configured in Supabase (admin login bypasses the student NED email pattern).
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </TabsContent>
 
         {/* TAB 2: SIGN UP */}
@@ -270,6 +342,18 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
           </div>
 
           <form onSubmit={handleSignupSubmit} className="space-y-3.5 text-left">
+            {signupError && (
+              <div className="p-3 rounded-[14px] border border-[var(--error)]/40 bg-red-50 text-xs text-[var(--error)] font-medium">
+                {signupError}
+              </div>
+            )}
+
+            {signupNotice && (
+              <div className="p-3 rounded-[14px] border border-[var(--green-600)]/40 bg-[var(--mint)] text-xs text-[var(--green-900)] font-medium">
+                {signupNotice}
+              </div>
+            )}
+
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[var(--ink)]">
                 Full Name <span className="text-[var(--error)]">*</span>
@@ -278,7 +362,10 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
                 type="text"
                 placeholder="e.g. Ayesha Siddiqui"
                 value={signupName}
-                onChange={(e) => setSignupName(e.target.value)}
+                onChange={(e) => {
+                  setSignupName(e.target.value);
+                  if (signupError) setSignupError('');
+                }}
                 className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none"
               />
             </div>
@@ -289,20 +376,23 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
               </label>
               <input
                 type="email"
-                placeholder="student@neduet.edu.pk"
+                placeholder="hasan4801212@cloud.neduet.edu.pk"
                 value={signupEmail}
-                onChange={(e) => setSignupEmail(e.target.value)}
-                className={`w-full bg-[var(--white)] border rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none ${
-                  !isEmailValidDomain
+                onChange={(e) => {
+                  setSignupEmail(e.target.value);
+                  if (signupError) setSignupError('');
+                }}
+                className={`w-full bg-[var(--white)] border rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none ${!isEmailValidDomain
                     ? 'border-[var(--error)] focus:border-[var(--error)]'
                     : 'border-[var(--line)] focus:border-[var(--green-600)]'
-                }`}
+                  }`}
               />
-              {!isEmailValidDomain && (
-                <p className="text-[11px] text-[var(--error)]">
-                  Must end with @{ALLOWED_EMAIL_DOMAIN}
-                </p>
-              )}
+              <p
+                className={`text-[11px] leading-snug ${!isEmailValidDomain ? 'text-[var(--error)]' : 'text-[var(--gray-600)]'
+                  }`}
+              >
+                {NED_EMAIL_ERROR}
+              </p>
             </div>
 
             <div className="space-y-1">
@@ -314,7 +404,10 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
                   type={showSignupPassword ? 'text' : 'password'}
                   placeholder="At least 6 characters"
                   value={signupPassword}
-                  onChange={(e) => setSignupPassword(e.target.value)}
+                  onChange={(e) => {
+                    setSignupPassword(e.target.value);
+                    if (signupError) setSignupError('');
+                  }}
                   className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 pr-10 text-xs text-[var(--ink)] outline-none"
                 />
                 <button
@@ -344,7 +437,10 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
                 type="password"
                 placeholder="Re-enter your password"
                 value={signupConfirm}
-                onChange={(e) => setSignupConfirm(e.target.value)}
+                onChange={(e) => {
+                  setSignupConfirm(e.target.value);
+                  if (signupError) setSignupError('');
+                }}
                 className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none"
               />
             </div>
@@ -376,9 +472,10 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
 
             <button
               type="submit"
-              className="w-full py-3 rounded-full bg-[var(--ink)] hover:bg-[#222222] text-[var(--white)] text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
+              disabled={signupSubmitting}
+              className="w-full py-3 rounded-full bg-[var(--ink)] hover:bg-[#222222] disabled:opacity-60 text-[var(--white)] text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-sm"
             >
-              <span>Create Account</span>
+              <span>{signupSubmitting ? 'Creating Account...' : 'Create Account'}</span>
               <ArrowRight className="size-3.5" weight="bold" />
             </button>
           </form>
@@ -408,7 +505,7 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
               Forgot Password
             </h3>
             <p className="text-xs text-[var(--gray-600)] leading-relaxed">
-              In this prototype demonstration, passwords are fixed for demo accounts (<code className="bg-[var(--snow)] px-1 rounded">Password123</code>). You can log in using any listed demo account on the sign-in form.
+              Please contact your Skill Share campus administrator to reset your password for your NED University account.
             </p>
             <button
               type="button"
