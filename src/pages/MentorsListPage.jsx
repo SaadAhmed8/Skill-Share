@@ -405,7 +405,7 @@ export function MentorsListPage() {
                   const initials = m.name.split(' ').map((n) => n[0]).join('').slice(0, 2);
                   const stats = getMentorStats(m, reviews, sessionRequests);
                   const { rating, reviewCount, hoursTaught } = stats;
-                  const isNew = m.isNew || reviewCount === 0 || rating === null;
+                  const isNew = stats.isNew || reviewCount === 0 || rating === null;
 
                   return (
                     <div

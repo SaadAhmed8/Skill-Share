@@ -37,6 +37,7 @@ export function RequestSessionDialog({
   const [isGroupSession, setIsGroupSession] = useState(false);
   const [error, setError] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (mentor) {
@@ -47,11 +48,11 @@ export function RequestSessionDialog({
 
   const isSelfBooking = Boolean(
     currentUser &&
-      mentor &&
-      (currentUser.id === mentor.userId || currentUser.email === mentor.email)
+    mentor &&
+    (currentUser.id === mentor.userId || currentUser.email === mentor.email)
   );
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -62,7 +63,7 @@ export function RequestSessionDialog({
 
     if (isSelfBooking) {
       setError(
-        'You cannot request a mentoring session with yourself. Please switch to a student account (e.g. zainab.cs@neduet.edu.pk).'
+        'You cannot request a mentoring session with yourself. Please switch to a student account.'
       );
       return;
     }
@@ -77,8 +78,9 @@ export function RequestSessionDialog({
       return;
     }
 
+    setSubmitting(true);
     try {
-      createSessionRequest({
+      await createSessionRequest({
         mentorId: mentor.id,
         studentId: currentUser.id,
         studentName: currentUser.name,
@@ -95,6 +97,8 @@ export function RequestSessionDialog({
       setIsSuccess(true);
     } catch (err) {
       setError(err?.message || 'Failed to submit session request. Please try again.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -216,14 +220,14 @@ export function RequestSessionDialog({
                 onChange={(e) => setSubject(e.target.value)}
                 className="w-full bg-white border border-[var(--line)] focus:border-[var(--ink)] rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none cursor-pointer"
               >
-              {mentor?.subjects?.map((s) => {
-                const sName = getSubjectName(s);
-                return (
-                  <option key={sName} value={sName}>
-                    {sName}
-                  </option>
-                );
-              })}
+                {mentor?.subjects?.map((s) => {
+                  const sName = getSubjectName(s);
+                  return (
+                    <option key={sName} value={sName}>
+                      {sName}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -256,11 +260,10 @@ export function RequestSessionDialog({
                     key={mins}
                     type="button"
                     onClick={() => setDurationMinutes(mins)}
-                    className={`py-2 px-3 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
-                      durationMinutes === mins
+                    className={`py-2 px-3 rounded-full text-xs font-bold border transition-colors cursor-pointer ${durationMinutes === mins
                         ? 'bg-[var(--ink)] text-white border-[var(--ink)]'
                         : 'bg-white border-[var(--line)] text-[var(--gray-600)] hover:bg-[var(--snow)]'
-                    }`}
+                      }`}
                   >
                     {mins} mins {mins === 60 ? '(Default)' : ''}
                   </button>
@@ -316,9 +319,10 @@ export function RequestSessionDialog({
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] transition-colors cursor-pointer"
+                disabled={submitting}
+                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Submit Request
+                {submitting ? 'Submitting...' : 'Submit Request'}
               </button>
             </div>
           </form>

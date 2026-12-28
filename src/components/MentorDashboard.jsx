@@ -111,21 +111,26 @@ export function MentorDashboard() {
   const [resLink, setResLink] = useState('');
   const [resSubject, setResSubject] = useState(getSubjectName(mentor?.subjects?.[0]) || 'Programming');
 
-  const handleAddResource = (e) => {
+  const handleAddResource = async (e) => {
     e.preventDefault();
     if (!resTitle.trim() || !resLink.trim()) {
       toast.error('Please enter both title and link');
       return;
     }
 
-    addResource(mentor.id, {
-      title: resTitle.trim(),
-      link: resLink.trim(),
-      subject: resSubject,
-    });
-    setResTitle('');
-    setResLink('');
-    toast.success('Study resource added.');
+    try {
+      await addResource(mentor.id, {
+        title: resTitle.trim(),
+        link: resLink.trim(),
+        url: resLink.trim(),
+        subject: resSubject,
+      });
+      setResTitle('');
+      setResLink('');
+      toast.success('Study resource added.');
+    } catch {
+      // Error toast already shown in AppContext
+    }
   };
 
   const initials = mentor?.name ? mentor.name.split(' ').map((n) => n[0]).join('').slice(0, 2) : 'ME';

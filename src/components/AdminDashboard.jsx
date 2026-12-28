@@ -41,6 +41,7 @@ export function AdminDashboard() {
     getFlaggedMessages,
     getSessionFlags,
     getDemandBySubject,
+    getSessionsPerWeek,
     platformFeedback,
     getPlatformFeedbackStats,
     stats,
@@ -60,6 +61,7 @@ export function AdminDashboard() {
   const allApproved = getAllApprovedMentors();
   const flaggedMessages = getFlaggedMessages();
   const demandBySubject = getDemandBySubject();
+  const sessionsPerWeek = getSessionsPerWeek ? getSessionsPerWeek() : [];
 
   const handleApprove = async (mentorId) => {
     try {
@@ -91,9 +93,13 @@ export function AdminDashboard() {
     }
   };
 
-  const handleResolveReport = (reportId) => {
-    resolveReport(reportId, 'Reviewed and verified by academic administration');
-    toast.success('Report marked as resolved.');
+  const handleResolveReport = async (reportId) => {
+    try {
+      await resolveReport(reportId, 'Reviewed and verified by academic administration');
+      toast.success('Report marked as resolved.');
+    } catch {
+      // Error toast already shown in AppContext
+    }
   };
 
   const handleInspectConversation = (threadId) => {
@@ -639,6 +645,38 @@ export function AdminDashboard() {
               </div>
             </div>
           </div>
+
+          {/* Sessions per week (last 8 weeks) computed from database */}
+          {sessionsPerWeek.length > 0 && (
+            <div className="space-y-4 bg-white border border-[var(--line)] rounded-[28px] p-6 mt-6">
+              <div>
+                <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--ink)]">
+                  Sessions Per Week (Last 8 Weeks)
+                </h3>
+                <p className="text-xs text-[var(--gray-600)] mt-0.5">
+                  Weekly session activity computed from platform session records
+                </p>
+              </div>
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-3 items-end pt-2">
+                {sessionsPerWeek.map((w) => {
+                  const maxW = Math.max(...sessionsPerWeek.map((x) => x.count), 1);
+                  const heightPct = Math.max(8, Math.round((w.count / maxW) * 100));
+                  return (
+                    <div key={w.label} className="flex flex-col items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[var(--ink)]">{w.count}</span>
+                      <div className="w-full h-24 bg-[var(--snow)] rounded-[10px] flex items-end overflow-hidden p-1">
+                        <div
+                          className="w-full bg-[var(--green-600)] rounded-[6px] transition-all"
+                          style={{ height: `${heightPct}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] text-[var(--gray-600)] font-medium">{w.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Platform Feedback Panel */}
           <div className="space-y-4 bg-white border border-[var(--line)] rounded-[28px] p-6 mt-8">

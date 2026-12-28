@@ -1,13 +1,15 @@
 // src/components/SessionCard.jsx
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Calendar,
   Clock,
   ChatCircle,
   Copy,
+  Lock,
   LockOpen,
 } from '@phosphor-icons/react';
 import { isStartingSoon } from '../lib/utils';
+import { useApp } from '../context/AppContext';
 import { toast } from 'sonner';
 
 export function SessionCard({
@@ -21,14 +23,33 @@ export function SessionCard({
   onComplete,
   onFeedback,
 }) {
+  const { getContact, contactCache } = useApp();
+  const [contact, setContact] = useState(contactCache[session.id] || null);
+
   const isRequested = session.status === 'requested';
   const isAccepted = session.status === 'accepted';
   const isCompleted = session.status === 'completed';
   const isCancelled = session.status === 'cancelled';
 
-  const otherPersonName = isMentor ? session.studentName : session.mentorName;
-  const otherPersonEmail = isMentor ? session.studentEmail : session.mentorEmail;
-  const otherPersonPhone = isMentor ? session.studentPhone : session.mentorPhone;
+  const otherPersonName = (isMentor ? session.studentName : session.mentorName) || 'NED User';
+
+  useEffect(() => {
+    if (!isAccepted && !isCompleted) {
+      setContact(null);
+      return;
+    }
+    if (contactCache[session.id]) {
+      setContact(contactCache[session.id]);
+      return;
+    }
+    let cancelled = false;
+    getContact(session.id).then((res) => {
+      if (!cancelled && res) setContact(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.id, isAccepted, isCompleted, contactCache, getContact]);
 
   const initials = otherPersonName
     .split(' ')
@@ -107,9 +128,9 @@ export function SessionCard({
             <span>
               {isAccepted || isCompleted
                 ? new Date(session.confirmedTime).toLocaleString([], {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })
                 : `Proposed: ${session.preferredSlot}`}
             </span>
           </div>
@@ -131,12 +152,16 @@ export function SessionCard({
           </div>
         )}
 
-        {/* Contact info unlock for confirmed sessions */}
-        {(isAccepted || isCompleted) && (
+        {/* Contact info: unlocked via get_contact RPC for accepted/completed, hidden otherwise */}
+        {isAccepted || isCompleted ? (
           <div className="pt-2 border-t border-[#11203A]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#11203A]/80">
             <div className="flex items-center gap-1 text-[#5E9680] font-medium">
               <LockOpen className="size-3.5" weight="regular" />
-              <span>Contact: {otherPersonEmail} {otherPersonPhone ? `• ${otherPersonPhone}` : ''}</span>
+              <span>
+                {contact && (contact.email || contact.phone)
+                  ? `Contact: ${contact.email || ''}${contact.phone ? ` • ${contact.phone}` : ''}`
+                  : 'Contact unlocked'}
+              </span>
             </div>
 
             {session.meetingLink && (
@@ -152,6 +177,11 @@ export function SessionCard({
                 </button>
               </div>
             )}
+          </div>
+        ) : (
+          <div className="pt-2 border-t border-[#11203A]/10 flex items-center gap-1.5 text-[11px] text-[#11203A]/60">
+            <Lock className="size-3.5" weight="regular" />
+            <span>Hidden until confirmed</span>
           </div>
         )}
       </div>

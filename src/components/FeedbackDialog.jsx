@@ -35,6 +35,7 @@ export function FeedbackDialog({
 
   const [isSuccess, setIsSuccess] = useState(false);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   if (!session) return null;
 
@@ -49,7 +50,7 @@ export function FeedbackDialog({
     onOpenChange(val);
   };
 
-  const handleStudentSubmit = (e) => {
+  const handleStudentSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -61,7 +62,7 @@ export function FeedbackDialog({
     }
 
     if (session.feedbackGiven) {
-      const err = 'Feedback has already been given for this session.';
+      const err = 'You have already submitted a review for this session.';
       setError(err);
       toast.error(err);
       return;
@@ -88,8 +89,9 @@ export function FeedbackDialog({
       return;
     }
 
+    setSubmitting(true);
     try {
-      submitStudentFeedback({
+      await submitStudentFeedback({
         sessionId: session.id,
         mentorId: session.mentorId,
         teachingRating,
@@ -107,10 +109,12 @@ export function FeedbackDialog({
       const msg = err?.message || 'Failed to publish feedback. Please try again.';
       setError(msg);
       toast.error(msg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleMentorSubmit = (e) => {
+  const handleMentorSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -128,8 +132,9 @@ export function FeedbackDialog({
       return;
     }
 
+    setSubmitting(true);
     try {
-      submitMentorFeedback({
+      await submitMentorFeedback({
         sessionId: session.id,
         studentExperienceRating,
         studentNote: studentNote.trim(),
@@ -143,6 +148,8 @@ export function FeedbackDialog({
       const msg = err?.message || 'Failed to submit feedback. Please try again.';
       setError(msg);
       toast.error(msg);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -250,9 +257,10 @@ export function FeedbackDialog({
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] transition-colors cursor-pointer"
+                disabled={submitting}
+                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Submit Feedback
+                {submitting ? 'Submitting...' : 'Submit Feedback'}
               </button>
             </div>
           </form>
@@ -348,9 +356,10 @@ export function FeedbackDialog({
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] transition-colors cursor-pointer"
+                disabled={submitting}
+                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Publish Feedback
+                {submitting ? 'Publishing...' : 'Publish Feedback'}
               </button>
             </div>
           </form>

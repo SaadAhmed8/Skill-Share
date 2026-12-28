@@ -65,8 +65,8 @@ export function CertificateModal({
 
   const stats = getMentorStats(mentor, reviews, sessionRequests);
   const hours = stats.hoursTaught;
-  const studentsTaught = stats.studentsTaught || Math.max(1, Math.round(hours * 0.7));
-  const sessionsCount = stats.completedSessions || Math.max(1, Math.round(hours * 0.9));
+  const studentsTaught = stats.studentsTaught;
+  const sessionsCount = stats.completedSessions;
   const rating = stats.rating ?? 4.9;
 
   const isEligible = hours >= CERTIFICATE_MIN_HOURS;

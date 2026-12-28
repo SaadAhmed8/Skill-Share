@@ -7,7 +7,7 @@ import { useApp } from '../context/AppContext';
 
 export function AuthPage() {
   const [searchParams] = useSearchParams();
-  const { currentUser, authLoading } = useApp();
+  const { currentUser, authLoading, authTimedOut } = useApp();
 
   // If user specifically opened ?tab=mentor, redirect cleanly to /become-a-mentor
   if (searchParams.get('tab') === 'mentor') {
@@ -18,6 +18,23 @@ export function AuthPage() {
     return (
       <div className="min-h-[60vh] flex items-center justify-center text-sm text-[var(--gray-600)]">
         Loading...
+      </div>
+    );
+  }
+
+  if (authTimedOut && !currentUser) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4 text-center">
+        <p className="text-sm text-[var(--gray-600)]">
+          Connection is taking longer than expected. Please reload the page.
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="px-5 py-2 rounded-full bg-[var(--ink)] text-white text-xs font-semibold cursor-pointer"
+        >
+          Reload
+        </button>
       </div>
     );
   }

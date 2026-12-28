@@ -24,6 +24,8 @@ export function SessionsPage() {
   const {
     currentUser,
     getUserSessions,
+    sessionsLoading,
+    sessionsError,
     acceptRequest,
     declineRequest,
     rescheduleSession,
@@ -132,8 +134,12 @@ export function SessionsPage() {
     setCancelOpen(true);
   };
 
-  const handleCompleteClick = (session) => {
-    completeSession(session.id);
+  const handleCompleteClick = async (session) => {
+    try {
+      await completeSession(session.id);
+    } catch {
+      // Error toast already shown in AppContext
+    }
   };
 
   const handleFeedbackClick = (session) => {
@@ -198,6 +204,12 @@ export function SessionsPage() {
             </p>
           </div>
         </div>
+        {sessionsLoading && (
+          <p className="text-xs text-[var(--gray-400)] mt-4">Loading sessions...</p>
+        )}
+        {sessionsError && (
+          <p className="text-xs text-red-400 mt-4">{sessionsError}</p>
+        )}
       </SectionWrapper>
 
       {/* SECTION B: SESSIONS LIST WITH PILL TABS (Light band) */}
@@ -321,28 +333,24 @@ export function SessionsPage() {
       {/* MODALS */}
       <RequestThread
         session={threadSession}
+        isMentor={isMentorRole}
         open={threadOpen}
         onOpenChange={setThreadOpen}
+        onAcceptClick={handleAcceptClick}
       />
 
       <AcceptSessionModal
         session={acceptSession}
         open={acceptOpen}
         onOpenChange={setAcceptOpen}
-        onConfirm={(sessionId, meetLink, time) => {
-          acceptRequest(sessionId, meetLink, time);
-          setAcceptOpen(false);
-        }}
+        onConfirm={acceptRequest}
       />
 
       <RescheduleSessionModal
         session={rescheduleSessionObj}
         open={rescheduleOpen}
         onOpenChange={setRescheduleOpen}
-        onConfirm={(sessionId, newTime, reason) => {
-          rescheduleSession(sessionId, newTime, reason);
-          setRescheduleOpen(false);
-        }}
+        onReschedule={rescheduleSession}
       />
 
       <CancelSessionModal
@@ -350,14 +358,7 @@ export function SessionsPage() {
         isDecline={cancelIsDecline}
         open={cancelOpen}
         onOpenChange={setCancelOpen}
-        onConfirm={(sessionId, reason) => {
-          if (cancelIsDecline) {
-            declineRequest(sessionId, reason);
-          } else {
-            cancelSession(sessionId, reason);
-          }
-          setCancelOpen(false);
-        }}
+        onCancel={cancelIsDecline ? declineRequest : cancelSession}
       />
 
       <FeedbackDialog

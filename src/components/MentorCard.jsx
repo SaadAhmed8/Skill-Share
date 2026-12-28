@@ -14,7 +14,7 @@ export function MentorCard({
   const { reviews, sessionRequests } = useApp();
   const stats = getMentorStats(mentor, reviews, sessionRequests);
   const { rating, reviewCount, hoursTaught } = stats;
-  const isNew = mentor.isNew || reviewCount === 0 || rating === null;
+  const isNew = stats.isNew || reviewCount === 0 || rating === null;
   const initials = mentor.name
     .split(' ')
     .map((n) => n[0])

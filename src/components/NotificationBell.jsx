@@ -13,7 +13,15 @@ import { useApp } from '../context/AppContext';
 import { formatTimeAgo } from '../lib/utils';
 
 export function NotificationBell() {
-  const { currentUser, notifications, markNotificationsRead } = useApp();
+  const {
+    currentUser,
+    notifications,
+    notificationsLoading,
+    notificationsError,
+    fetchNotifications,
+    markNotificationsRead,
+    isSupabaseConfigured,
+  } = useApp();
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'unread'
   const navigate = useNavigate();
@@ -59,7 +67,13 @@ export function NotificationBell() {
   if (!currentUser) return null;
 
   const handleToggleOpen = () => {
-    setOpen((prev) => !prev);
+    setOpen((prev) => {
+      const next = !prev;
+      if (next && isSupabaseConfigured && currentUser?.id) {
+        fetchNotifications(currentUser.id, { silent: false });
+      }
+      return next;
+    });
   };
 
   const handleMarkAllRead = () => {
@@ -189,22 +203,20 @@ export function NotificationBell() {
             <button
               type="button"
               onClick={() => setActiveTab('all')}
-              className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === 'all'
+              className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${activeTab === 'all'
                   ? 'bg-[var(--ink)] text-[var(--white)]'
                   : 'bg-[var(--white)] text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--snow)]'
-              }`}
+                }`}
             >
               All ({userNotifs.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('unread')}
-              className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                activeTab === 'unread'
+              className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${activeTab === 'unread'
                   ? 'bg-[var(--ink)] text-[var(--white)]'
                   : 'bg-[var(--white)] text-[var(--ink)] border border-[var(--line)] hover:bg-[var(--snow)]'
-              }`}
+                }`}
             >
               Unread ({unreadCount})
             </button>
@@ -212,7 +224,19 @@ export function NotificationBell() {
 
           {/* Notifications List (scrollable) */}
           <div className="flex-1 overflow-y-auto divide-y divide-[var(--line)]">
-            {displayedNotifs.length > 0 ? (
+            {notificationsLoading && displayedNotifs.length === 0 ? (
+              <div className="py-10 px-4 text-center">
+                <p className="text-sm text-[var(--gray-600)]">
+                  Loading notifications...
+                </p>
+              </div>
+            ) : notificationsError && displayedNotifs.length === 0 ? (
+              <div className="py-10 px-4 text-center">
+                <p className="text-sm text-[var(--error)]">
+                  {notificationsError}
+                </p>
+              </div>
+            ) : displayedNotifs.length > 0 ? (
               displayedNotifs.map((notif) => {
                 const isUnread = !notif.read;
                 return (
@@ -227,11 +251,10 @@ export function NotificationBell() {
                         handleItemClick(notif);
                       }
                     }}
-                    className={`p-3.5 flex items-start gap-3 transition-colors cursor-pointer text-left focus:outline-none focus:bg-[var(--snow)] ${
-                      isUnread
+                    className={`p-3.5 flex items-start gap-3 transition-colors cursor-pointer text-left focus:outline-none focus:bg-[var(--snow)] ${isUnread
                         ? 'bg-[var(--mint)] hover:bg-[var(--snow)]'
                         : 'bg-[var(--white)] hover:bg-[var(--snow)]'
-                    }`}
+                      }`}
                   >
                     {/* 36px icon circle */}
                     {renderIconCircle(notif.type)}

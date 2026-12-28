@@ -16,7 +16,8 @@ import {
 } from '@phosphor-icons/react';
 import { ReportMentorDialog } from './ReportMentorDialog';
 import { useApp } from '../context/AppContext';
-import { SENSITIVE_KEYWORDS } from '../lib/validators';
+import { hasSensitiveContent } from '../lib/validators';
+import { toast } from 'sonner';
 
 export function RequestThread({
   session,
@@ -25,55 +26,160 @@ export function RequestThread({
   onOpenChange,
   onAcceptClick,
 }) {
-  const { currentUser, sendMessage } = useApp();
+  const {
+    currentUser,
+    sessionRequests,
+    getThread,
+    sendMessage,
+    getContact,
+    contactCache,
+    isSupabaseConfigured,
+  } = useApp();
+
   const [inputText, setInputText] = useState('');
   const [showWarning, setShowWarning] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [threadMessages, setThreadMessages] = useState([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [messagesError, setMessagesError] = useState('');
+  const [sending, setSending] = useState(false);
+  const [contact, setContact] = useState(null);
+  const [loadingContact, setLoadingContact] = useState(false);
   const messagesEndRef = useRef(null);
+
+  // Always resolve the latest session object from context state
+  const liveSession =
+    (session?.id && sessionRequests.find((s) => s.id === session.id)) || session;
+
+  const sessionId = liveSession?.id;
+  const status = liveSession?.status;
+  const isConfirmed = status === 'accepted';
+  const isCompleted = status === 'completed';
+  const isCancelled = status === 'cancelled';
+  const isRequested = status === 'requested';
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  // Load messages when thread opens and poll every 5 seconds while open
+  useEffect(() => {
+    if (!open || !sessionId) return;
+
+    let cancelled = false;
+
+    const loadMessages = async (isInitial = false) => {
+      if (isInitial) {
+        setLoadingMessages(true);
+        setMessagesError('');
+      }
+      try {
+        const msgs = await getThread(sessionId, { silent: !isInitial });
+        if (!cancelled) {
+          setThreadMessages(Array.isArray(msgs) ? msgs : []);
+          setMessagesError('');
+        }
+      } catch (err) {
+        if (!cancelled && isInitial) {
+          setMessagesError(err?.message || 'Could not load messages.');
+        }
+      } finally {
+        if (!cancelled && isInitial) {
+          setLoadingMessages(false);
+        }
+      }
+    };
+
+    loadMessages(true);
+
+    const intervalId = setInterval(() => {
+      loadMessages(false);
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [open, sessionId, getThread]);
+
+  // Keep offline messages in sync if liveSession.messages updates
+  useEffect(() => {
+    if (!isSupabaseConfigured && Array.isArray(liveSession?.messages)) {
+      setThreadMessages(liveSession.messages);
+    }
+  }, [isSupabaseConfigured, liveSession?.messages]);
+
+  // Unlock contact details via get_contact RPC only for accepted or completed sessions
+  useEffect(() => {
+    if (!open || !sessionId) return;
+    if (!isConfirmed && !isCompleted) {
+      setContact(null);
+      return;
+    }
+
+    if (contactCache[sessionId]) {
+      setContact(contactCache[sessionId]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingContact(true);
+    getContact(sessionId)
+      .then((res) => {
+        if (!cancelled) setContact(res);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingContact(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, sessionId, isConfirmed, isCompleted, contactCache, getContact]);
+
   useEffect(() => {
     if (open) {
       setTimeout(scrollToBottom, 100);
     }
-  }, [open, session?.messages]);
+  }, [open, threadMessages.length]);
 
-  if (!session) return null;
+  if (!liveSession) return null;
 
-  const otherPersonName = isMentor ? session.studentName : session.mentorName;
-  const otherPersonEmail = isMentor ? session.studentEmail : session.mentorEmail;
-  const otherPersonPhone = isMentor ? session.studentPhone : session.mentorPhone;
-
-  const isConfirmed = session.status === 'accepted';
-  const isCompleted = session.status === 'completed';
-  const isCancelled = session.status === 'cancelled';
-  const isRequested = session.status === 'requested';
+  const otherPersonName = isMentor
+    ? liveSession.studentName || 'NED Student'
+    : liveSession.mentorName || 'NED Mentor';
 
   const handleInputChange = (e) => {
     const val = e.target.value;
     setInputText(val);
-
-    const hasSensitive = SENSITIVE_KEYWORDS.some((kw) =>
-      val.toLowerCase().includes(kw)
-    );
-    setShowWarning(hasSensitive);
+    setShowWarning(hasSensitiveContent(val));
   };
 
-  const handleSend = (e) => {
+  const handleSend = async (e) => {
     e.preventDefault();
-    if (!inputText.trim() || !currentUser) return;
+    if (!inputText.trim() || !currentUser || sending) return;
 
-    sendMessage(session.id, {
-      senderId: currentUser.id,
-      senderName: currentUser.name,
-      text: inputText.trim(),
-    });
+    const textToSend = inputText.trim();
+    const flagged = hasSensitiveContent(textToSend);
 
-    setInputText('');
-    setShowWarning(false);
+    setSending(true);
+    try {
+      const sent = await sendMessage(liveSession.id, {
+        text: textToSend,
+        flagged,
+      });
+      if (sent) {
+        setThreadMessages((prev) =>
+          prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]
+        );
+      }
+      setInputText('');
+      setShowWarning(false);
+    } catch (err) {
+      toast.error(err?.message || 'Failed to send message.');
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleKeyDown = (e) => {
@@ -82,6 +188,9 @@ export function RequestThread({
       handleSend(e);
     }
   };
+
+  const displayMessages =
+    threadMessages.length > 0 ? threadMessages : liveSession.messages || [];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -100,7 +209,7 @@ export function RequestThread({
                 </span>
               </div>
               <p className="text-xs text-[var(--gray-600)]">
-                Subject: <strong className="text-[var(--ink)]">{session.subject}</strong> ({session.durationMinutes} mins)
+                Subject: <strong className="text-[var(--ink)]">{liveSession.subject}</strong> ({liveSession.durationMinutes} mins)
               </p>
             </div>
           </div>
@@ -122,10 +231,10 @@ export function RequestThread({
           <div className="space-y-0.5">
             <p className="font-bold text-[var(--ink)] flex items-center gap-1.5">
               <Clock className="size-3.5 text-[var(--green-600)]" weight="bold" />
-              <span>Requested Slot: {session.preferredSlot}</span>
+              <span>Requested Slot: {liveSession.preferredSlot}</span>
             </p>
             <p className="text-[11px] text-[var(--gray-600)] italic line-clamp-2">
-              "{session.description}"
+              "{liveSession.description}"
             </p>
           </div>
 
@@ -134,7 +243,7 @@ export function RequestThread({
               type="button"
               onClick={() => {
                 onOpenChange(false);
-                onAcceptClick(session);
+                onAcceptClick(liveSession);
               }}
               className="px-4 py-1.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] transition-colors shrink-0 cursor-pointer"
             >
@@ -148,21 +257,28 @@ export function RequestThread({
           {isConfirmed || isCompleted ? (
             <div className="flex items-center gap-2 text-[var(--green-600)] font-semibold">
               <LockOpen className="size-3.5" weight="bold" />
-              <span>
-                Contact Unlocked: <strong className="text-[var(--ink)]">{otherPersonEmail}</strong>
-                {otherPersonPhone && <span> • {otherPersonPhone}</span>}
-              </span>
+              {loadingContact ? (
+                <span className="text-[var(--gray-600)]">Loading contact...</span>
+              ) : contact && (contact.email || contact.phone) ? (
+                <span>
+                  Contact Unlocked:{' '}
+                  {contact.email && <strong className="text-[var(--ink)]">{contact.email}</strong>}
+                  {contact.phone && <span> • {contact.phone}</span>}
+                </span>
+              ) : (
+                <span className="text-[var(--gray-600)]">Contact details unavailable</span>
+              )}
             </div>
           ) : (
             <div className="flex items-center gap-2 text-[var(--gray-600)]">
               <Lock className="size-3.5 text-[var(--ink)]" weight="bold" />
-              <span>Personal contact details stay hidden until the session is confirmed.</span>
+              <span>Hidden until confirmed</span>
             </div>
           )}
 
-          {session.meetingLink && (
+          {liveSession.meetingLink && (
             <a
-              href={session.meetingLink}
+              href={liveSession.meetingLink}
               target="_blank"
               rel="noreferrer"
               className="text-[var(--green-600)] font-bold hover:underline flex items-center gap-1"
@@ -175,8 +291,16 @@ export function RequestThread({
 
         {/* Scrollable Message History Area */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3 max-h-[50vh]">
-          {session.messages && session.messages.length > 0 ? (
-            session.messages.map((msg) => {
+          {loadingMessages && displayMessages.length === 0 ? (
+            <div className="py-12 text-center text-[var(--gray-600)] text-xs">
+              Loading messages...
+            </div>
+          ) : messagesError && displayMessages.length === 0 ? (
+            <div className="py-12 text-center text-[var(--error)] text-xs">
+              {messagesError}
+            </div>
+          ) : displayMessages.length > 0 ? (
+            displayMessages.map((msg) => {
               if (msg.isSystem) {
                 return (
                   <div key={msg.id} className="text-center my-3">
@@ -187,7 +311,7 @@ export function RequestThread({
                 );
               }
 
-              const isMe = msg.senderId === currentUser.id;
+              const isMe = msg.senderId === currentUser?.id;
 
               return (
                 <div
@@ -195,11 +319,10 @@ export function RequestThread({
                   className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className={`max-w-[80%] rounded-[20px] p-3 text-xs leading-relaxed ${
-                      isMe
+                    className={`max-w-[80%] rounded-[20px] p-3 text-xs leading-relaxed ${isMe
                         ? 'bg-[var(--ink)] text-white'
                         : 'bg-[var(--snow)] text-[var(--ink)] border border-[var(--line)]'
-                    }`}
+                      }`}
                   >
                     <p className="font-bold text-[10px] mb-1 opacity-70">
                       {isMe ? 'You' : msg.senderName}
@@ -230,7 +353,7 @@ export function RequestThread({
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Sensitive Keyword Warning Banner */}
+        {/* Sensitive Keyword / Phone Number Warning Banner */}
         {showWarning && (
           <div className="p-2.5 bg-red-50 border-t border-red-200 text-xs text-[var(--error)] flex items-center gap-2 px-4 font-semibold">
             <Warning className="size-4 shrink-0" weight="bold" />
@@ -244,7 +367,7 @@ export function RequestThread({
         <div className="p-3 sm:p-4 bg-[var(--snow)] border-t border-[var(--line)]">
           {isCompleted || isCancelled ? (
             <div className="p-3 text-center rounded-[14px] bg-white border border-[var(--line)] text-xs text-[var(--gray-600)]">
-              This session is {session.status}. The request thread is now archived for reference.
+              This session is {liveSession.status}. The request thread is now archived for reference.
             </div>
           ) : (
             <form onSubmit={handleSend} className="flex items-center gap-2">
@@ -258,7 +381,7 @@ export function RequestThread({
               />
               <button
                 type="submit"
-                disabled={!inputText.trim()}
+                disabled={!inputText.trim() || sending}
                 className="p-2.5 rounded-full bg-[var(--ink)] text-white hover:bg-[var(--green-900)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 transition-colors"
                 aria-label="Send message"
               >
@@ -269,7 +392,12 @@ export function RequestThread({
         </div>
 
         <ReportMentorDialog
-          mentor={{ id: session.mentorId, name: session.mentorName }}
+          mentor={
+            isMentor
+              ? { id: liveSession.studentId, name: liveSession.studentName }
+              : { id: liveSession.mentorId, name: liveSession.mentorName }
+          }
+          requestId={liveSession.id}
           open={reportOpen}
           onOpenChange={setReportOpen}
         />

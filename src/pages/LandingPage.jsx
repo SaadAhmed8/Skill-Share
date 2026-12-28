@@ -115,6 +115,7 @@ export function LandingPage() {
   const {
     currentUser,
     authLoading,
+    authTimedOut,
     mentors,
     reviews,
     sessionRequests,
@@ -182,6 +183,23 @@ export function LandingPage() {
     return (
       <div className="min-h-[calc(100vh-80px)] flex items-center justify-center bg-[var(--white)] text-sm text-[var(--gray-600)]">
         Loading...
+      </div>
+    );
+  }
+
+  if (authTimedOut && !currentUser) {
+    return (
+      <div className="min-h-[calc(100vh-80px)] flex flex-col items-center justify-center gap-3 px-4 bg-[var(--white)] text-center">
+        <p className="text-sm text-[var(--gray-600)]">
+          Connection is taking longer than expected. Please reload the page.
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="px-5 py-2 rounded-full bg-[var(--ink)] text-white text-xs font-semibold cursor-pointer"
+        >
+          Reload
+        </button>
       </div>
     );
   }

@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 
 export function ReportMentorDialog({
   mentor,
+  requestId = null,
   open,
   onOpenChange,
 }) {
@@ -20,6 +21,7 @@ export function ReportMentorDialog({
   const [reason, setReason] = useState('Requested external communication');
   const [details, setDetails] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleOpenChange = (val) => {
     if (!val) {
@@ -31,22 +33,31 @@ export function ReportMentorDialog({
     onOpenChange(val);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!details.trim()) {
       toast.error('Please describe the situation briefly for admin review.');
       return;
     }
 
-    reportMentor({
-      mentorId: mentor.id,
-      mentorName: mentor.name,
-      reason,
-      details: details.trim(),
-    });
+    setSubmitting(true);
+    try {
+      await reportMentor({
+        mentorId: mentor?.id,
+        reportedUserId: mentor?.id,
+        mentorName: mentor?.name,
+        requestId,
+        reason,
+        details: details.trim(),
+      });
 
-    setIsSubmitted(true);
-    toast.success('Report submitted to university administration.');
+      setIsSubmitted(true);
+      toast.success('Report submitted to university administration.');
+    } catch (err) {
+      toast.error(err?.message || 'Failed to submit report.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -123,9 +134,10 @@ export function ReportMentorDialog({
               </button>
               <button
                 type="submit"
-                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--error)] text-white hover:bg-red-700 transition-colors cursor-pointer"
+                disabled={submitting}
+                className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--error)] text-white hover:bg-red-700 disabled:opacity-60 transition-colors cursor-pointer"
               >
-                Submit Report
+                {submitting ? 'Submitting...' : 'Submit Report'}
               </button>
             </div>
           </form>

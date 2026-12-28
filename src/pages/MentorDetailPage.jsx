@@ -71,7 +71,7 @@ export function MentorDetailPage() {
   const totalReviews = mentorStats.reviewCount;
   const ratingAverage = mentorStats.rating;
   const volunteerHours = mentorStats.hoursTaught;
-  const isNew = mentor.isNew || totalReviews === 0 || ratingAverage === null;
+  const isNew = mentorStats.isNew || totalReviews === 0 || ratingAverage === null;
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(window.location.href);
@@ -450,6 +450,47 @@ export function MentorDetailPage() {
           </div>
         )}
       </SectionWrapper>
+
+      {/* 5b. STUDY RESOURCES (Light Band, shown when mentor has published resources) */}
+      {mentor.resources && mentor.resources.length > 0 && (
+        <SectionWrapper variant="light" containerClassName="py-12">
+          <div className="max-w-3xl mb-6">
+            <span className="text-xs uppercase tracking-wider font-bold text-[var(--green-600)] block mb-1">
+              Shared Material
+            </span>
+            <h2 className="font-bold text-2xl text-[var(--ink)]">
+              Study resources
+            </h2>
+            <p className="text-xs text-[var(--gray-600)] mt-1">
+              Recommended notes, slides, and practice links curated by {mentor.name.split(' ')[0]}.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {mentor.resources.map((res) => (
+              <a
+                key={res.id}
+                href={res.url || res.link}
+                target="_blank"
+                rel="noreferrer"
+                className="p-4 rounded-[20px] border border-[var(--line)] bg-white hover:border-[var(--ink)] transition-colors flex items-center justify-between gap-3 text-left"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-[var(--ink)] truncate">{res.title}</p>
+                  <p className="text-[11px] text-[var(--green-600)] truncate mt-0.5">
+                    {res.url || res.link}
+                  </p>
+                </div>
+                {res.subject && (
+                  <span className="px-2.5 py-1 rounded-full bg-[var(--snow)] border border-[var(--line)] text-[10px] font-semibold text-[var(--gray-600)] shrink-0">
+                    {res.subject}
+                  </span>
+                )}
+              </a>
+            ))}
+          </div>
+        </SectionWrapper>
+      )}
 
       {/* 6. COMPLETED SESSION HISTORY (Dark Band, plain table) */}
       <SectionWrapper variant="dark" containerClassName="py-12">

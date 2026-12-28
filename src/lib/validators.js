@@ -22,6 +22,20 @@ export const SENSITIVE_KEYWORDS = [
   'jazzcash',
 ];
 
+// Matches phone numbers like 0300-1234567, +92 300 1234567, 03001234567, etc.
+export const PHONE_NUMBER_REGEX = /(?:\+?\d[\d\s\-()]{8,}\d)/;
+
+/**
+ * Returns true if a message contains off-platform/payment keywords or a phone number.
+ */
+export function hasSensitiveContent(text) {
+  if (!text || typeof text !== 'string') return false;
+  const lower = text.toLowerCase();
+  const hasKeyword = SENSITIVE_KEYWORDS.some((kw) => lower.includes(kw));
+  const hasPhone = PHONE_NUMBER_REGEX.test(text);
+  return hasKeyword || hasPhone;
+}
+
 /**
  * Validates that an email matches the NED student email format:
  * name + 7 digits + @cloud.neduet.edu.pk

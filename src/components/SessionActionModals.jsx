@@ -27,11 +27,13 @@ export function AcceptSessionModal({
   const [duration, setDuration] = useState(60);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   if (!session) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setError('');
     if (!dateStr) {
       setError('Please choose a valid date and time.');
       return;
@@ -40,9 +42,21 @@ export function AcceptSessionModal({
     const meetingLink = `https://meet.google.com/ned-${Math.random().toString(36).substring(2, 5)}-${Math.random().toString(36).substring(2, 5)}`;
     const finalTime = new Date(dateStr).toISOString();
 
-    onConfirm(session.id, meetingLink, finalTime, duration, note);
-    onOpenChange(false);
-    toast.success('Session confirmed and Google Meet link generated.');
+    setSubmitting(true);
+    try {
+      await onConfirm(session.id, {
+        confirmedTime: finalTime,
+        durationMinutes: Math.max(60, duration),
+        meetingLink,
+        note,
+      });
+      onOpenChange(false);
+      toast.success('Session confirmed and Google Meet link generated.');
+    } catch (err) {
+      setError(err?.message || 'Could not confirm session.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -81,11 +95,10 @@ export function AcceptSessionModal({
                   key={m}
                   type="button"
                   onClick={() => setDuration(m)}
-                  className={`py-2 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
-                    duration === m
+                  className={`py-2 rounded-full text-xs font-bold border transition-colors cursor-pointer ${duration === m
                       ? 'bg-[var(--ink)] text-white border-[var(--ink)]'
                       : 'bg-white border-[var(--line)] text-[var(--gray-600)] hover:bg-[var(--snow)]'
-                  }`}
+                    }`}
                 >
                   {m} mins
                 </button>
@@ -114,9 +127,10 @@ export function AcceptSessionModal({
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] transition-colors cursor-pointer"
+              disabled={submitting}
+              className="px-6 py-2.5 rounded-full text-xs font-bold bg-[var(--ink)] text-white hover:bg-[var(--green-900)] disabled:opacity-60 transition-colors cursor-pointer"
             >
-              Confirm and Generate Link
+              {submitting ? 'Confirming...' : 'Confirm and Generate Link'}
             </button>
           </div>
         </form>
@@ -133,6 +147,7 @@ export function RescheduleSessionModal({
   open,
   onOpenChange,
   onReschedule,
+  onConfirm,
 }) {
   const [newTimeStr, setNewTimeStr] = useState(() => {
     const tmrw = new Date();
@@ -142,22 +157,35 @@ export function RescheduleSessionModal({
   });
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   if (!session) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setError('');
     if (!reason.trim() || reason.trim().length < 10) {
       setError('Please provide a reason of at least 10 characters.');
       return;
     }
 
-    onReschedule(session.id, {
-      newTime: new Date(newTimeStr).toISOString(),
-      reason: reason.trim(),
-    });
-    onOpenChange(false);
-    toast.success('Session rescheduled successfully.');
+    const handler = onReschedule || onConfirm;
+    if (!handler) return;
+
+    setSubmitting(true);
+    try {
+      await handler(session.id, {
+        newTime: new Date(newTimeStr).toISOString(),
+        reason: reason.trim(),
+      });
+      setReason('');
+      onOpenChange(false);
+      toast.success('Session rescheduled successfully.');
+    } catch (err) {
+      setError(err?.message || 'Could not reschedule session.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -229,22 +257,36 @@ export function CancelSessionModal({
   open,
   onOpenChange,
   onCancel,
+  onConfirm,
 }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   if (!session) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setError('');
     if (!reason.trim() || reason.trim().length < 10) {
       setError('Please provide a reason of at least 10 characters.');
       return;
     }
 
-    onCancel(session.id, { reason: reason.trim() });
-    onOpenChange(false);
-    toast.info(isDecline ? 'Session request declined.' : 'Session cancelled.');
+    const handler = onCancel || onConfirm;
+    if (!handler) return;
+
+    setSubmitting(true);
+    try {
+      await handler(session.id, { reason: reason.trim() });
+      setReason('');
+      onOpenChange(false);
+      toast.info(isDecline ? 'Session request declined.' : 'Session cancelled.');
+    } catch (err) {
+      setError(err?.message || 'Could not update session.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (

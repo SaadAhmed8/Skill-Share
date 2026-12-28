@@ -28,8 +28,8 @@ const PRIOR_RATING = 4.5;
 export function computeMentorScore(mentor, reviews = null, sessionRequests = null) {
   const stats = getMentorStats(mentor, reviews, sessionRequests);
 
-  // If mentor has no reviews, assign baseline plus new-mentor encouragement boost
-  if (!stats.reviewCount || stats.reviewCount === 0 || mentor.isNew) {
+  // If mentor has no reviews or no completed sessions, assign baseline plus new-mentor boost
+  if (!stats.reviewCount || stats.reviewCount === 0 || stats.isNew) {
     // Score calibrated to place them fairly around the middle-high tier (equivalent to ~4.6 Bayesian)
     return 4.62;
   }
