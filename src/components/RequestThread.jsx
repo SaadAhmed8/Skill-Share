@@ -16,7 +16,8 @@ import {
 } from '@phosphor-icons/react';
 import { ReportMentorDialog } from './ReportMentorDialog';
 import { useApp } from '../context/AppContext';
-import { hasSensitiveContent } from '../lib/validators';
+import { hasSensitiveContent, getSafeExternalUrl } from '../lib/validators';
+import { realtimeService } from '../services';
 import { toast } from 'sonner';
 
 export function RequestThread({
@@ -92,12 +93,21 @@ export function RequestThread({
 
     loadMessages(true);
 
+    // Subscribe to Supabase Realtime for instant new messages while thread is open
+    const unsubscribeRealtime = realtimeService.subscribeToThreadMessages(sessionId, {
+      onMessageInsert: () => {
+        loadMessages(false);
+      },
+    });
+
+    // Fallback poll every 15 seconds in case Realtime publication is not yet enabled
     const intervalId = setInterval(() => {
       loadMessages(false);
-    }, 5000);
+    }, 15000);
 
     return () => {
       cancelled = true;
+      unsubscribeRealtime();
       clearInterval(intervalId);
     };
   }, [open, sessionId, getThread]);
@@ -276,11 +286,11 @@ export function RequestThread({
             </div>
           )}
 
-          {liveSession.meetingLink && (
+          {getSafeExternalUrl(liveSession.meetingLink) && (
             <a
-              href={liveSession.meetingLink}
+              href={getSafeExternalUrl(liveSession.meetingLink)}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="text-[var(--green-600)] font-bold hover:underline flex items-center gap-1"
             >
               <VideoCamera className="size-3.5" weight="bold" />

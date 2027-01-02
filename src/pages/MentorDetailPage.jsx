@@ -20,6 +20,7 @@ import { CertificateModal } from '../components/CertificateModal';
 import { useApp } from '../context/AppContext';
 import { getSubjectName } from '../lib/utils';
 import { getMentorStats } from '../lib/mentorStats';
+import { getSafeExternalUrl } from '../lib/validators';
 import { toast } from 'sonner';
 
 export function MentorDetailPage() {
@@ -467,27 +468,31 @@ export function MentorDetailPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {mentor.resources.map((res) => (
-              <a
-                key={res.id}
-                href={res.url || res.link}
-                target="_blank"
-                rel="noreferrer"
-                className="p-4 rounded-[20px] border border-[var(--line)] bg-white hover:border-[var(--ink)] transition-colors flex items-center justify-between gap-3 text-left"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-sm text-[var(--ink)] truncate">{res.title}</p>
-                  <p className="text-[11px] text-[var(--green-600)] truncate mt-0.5">
-                    {res.url || res.link}
-                  </p>
-                </div>
-                {res.subject && (
-                  <span className="px-2.5 py-1 rounded-full bg-[var(--snow)] border border-[var(--line)] text-[10px] font-semibold text-[var(--gray-600)] shrink-0">
-                    {res.subject}
-                  </span>
-                )}
-              </a>
-            ))}
+            {mentor.resources.map((res) => {
+              const safeHref = getSafeExternalUrl(res.url || res.link);
+              if (!safeHref) return null;
+              return (
+                <a
+                  key={res.id}
+                  href={safeHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-4 rounded-[20px] border border-[var(--line)] bg-white hover:border-[var(--ink)] transition-colors flex items-center justify-between gap-3 text-left"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[var(--ink)] truncate">{res.title}</p>
+                    <p className="text-[11px] text-[var(--green-600)] truncate mt-0.5">
+                      {safeHref}
+                    </p>
+                  </div>
+                  {res.subject && (
+                    <span className="px-2.5 py-1 rounded-full bg-[var(--snow)] border border-[var(--line)] text-[10px] font-semibold text-[var(--gray-600)] shrink-0">
+                      {res.subject}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
           </div>
         </SectionWrapper>
       )}

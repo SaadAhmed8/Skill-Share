@@ -13,6 +13,15 @@ import { validateUniversityEmail, NED_EMAIL_ERROR, hasSensitiveContent } from '.
 import { generatePlatformMeetingLink } from '../lib/utils';
 import { getMentorStats as computeMentorStats } from '../lib/mentorStats';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  profileService,
+  skillService,
+  bookingService,
+  reviewService,
+  storageService,
+  realtimeService,
+  mapNotificationRow,
+} from '../services';
 import { toast } from 'sonner';
 
 const AppContext = createContext(null);
@@ -229,6 +238,7 @@ export function AppProvider({ children }) {
   // Auth loading state (false immediately if Supabase env vars are missing)
   const [authLoading, setAuthLoading] = useState(Boolean(isSupabaseConfigured && supabase));
   const [authTimedOut, setAuthTimedOut] = useState(false);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(false);
   const [authUser, setAuthUser] = useState(null);
   const [mentorsLoading, setMentorsLoading] = useState(false);
 
@@ -342,289 +352,92 @@ export function AppProvider({ children }) {
   const usersRef = useRef(users);
   usersRef.current = users;
 
-  // Fetch mentors from Supabase; join mentor_stats view, resources table, and public_profiles
+  // Fetch mentors from Supabase via skillService (joins mentor_stats, resources, public_profiles)
   const fetchMentors = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return [];
     setMentorsLoading(true);
     try {
-      const [
-        { data: mentorRows, error: mErr },
-        { data: statsRows, error: sErr },
-        { data: resourceRows, error: rErr },
-      ] = await Promise.all([
-        supabase.from('mentors').select('*'),
-        supabase
-          .from('mentor_stats')
-          .select('mentor_id, hours_taught, completed_sessions, students_taught'),
-        supabase
-          .from('resources')
-          .select('*')
-          .order('created_at', { ascending: false }),
-      ]);
-
-      if (mErr || !Array.isArray(mentorRows)) {
-        if (mErr && mErr.code !== '42501') {
-          console.error('Failed to load mentors from Supabase:', mErr);
-        }
-        return [];
-      }
-
-      if (sErr && sErr.code !== '42501') {
-        console.error('Failed to load mentor_stats view:', sErr);
-      }
-      if (rErr && rErr.code !== '42501') {
-        console.error('Failed to load resources:', rErr);
-      }
-
-      const statsByMentorId = Object.fromEntries(
-        (Array.isArray(statsRows) ? statsRows : []).map((st) => [st.mentor_id, st])
-      );
-
-      const resourcesByMentorId = {};
-      (Array.isArray(resourceRows) ? resourceRows : []).forEach((res) => {
-        if (!resourcesByMentorId[res.mentor_id]) {
-          resourcesByMentorId[res.mentor_id] = [];
-        }
-        resourcesByMentorId[res.mentor_id].push({
-          id: res.id,
-          mentorId: res.mentor_id,
-          title: res.title,
-          url: res.url,
-          link: res.url,
-          subject: res.subject,
-          createdAt: res.created_at,
-        });
-      });
-
-      const ids = mentorRows.map((m) => m.id);
-      const namesById = await fetchPublicProfileNames(ids);
-      const mapped = mentorRows.map((row) =>
-        mapSupabaseMentor(
-          row,
-          namesById[row.id],
-          statsByMentorId[row.id] || null,
-          resourcesByMentorId[row.id] || []
-        )
-      );
-      setMentors(mapped);
-      return mapped;
+      const { data } = await skillService.listMentors();
+      setMentors(data);
+      return data;
     } catch (err) {
-      console.error('Unexpected error loading mentors:', err);
+      console.error('Failed to load mentors:', err);
       return [];
     } finally {
       setMentorsLoading(false);
     }
   }, []);
 
-  // Fetch public session history from mentor_public_sessions view
+  // Fetch public session history from mentor_public_sessions view via bookingService
   const fetchMentorPublicSessions = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return [];
     try {
-      const { data, error } = await supabase
-        .from('mentor_public_sessions')
-        .select('id, mentor_id, subject, duration_minutes, confirmed_time')
-        .order('confirmed_time', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          console.error('Failed to load mentor_public_sessions:', error);
-        }
-        return [];
-      }
-
-      const mapped = (Array.isArray(data) ? data : []).map((r) => ({
-        id: r.id,
-        mentorId: r.mentor_id,
-        subject: r.subject,
-        durationMinutes: Number(r.duration_minutes) || 60,
-        confirmedTime: r.confirmed_time,
-        createdAt: r.confirmed_time,
-        status: 'completed',
-      }));
-      setMentorPublicSessions(mapped);
-      return mapped;
+      const data = await bookingService.listMentorPublicSessions();
+      setMentorPublicSessions(data);
+      return data;
     } catch (err) {
-      console.error('Unexpected error loading mentor_public_sessions:', err);
+      console.error('Failed to load mentor_public_sessions:', err);
       return [];
     }
   }, []);
 
-  // Fetch reviews from Supabase
+  // Fetch reviews via reviewService
   const fetchReviews = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return [];
     try {
-      const { data, error } = await supabase
-        .from('reviews')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          console.error('Failed to load reviews:', error);
-        }
-        return [];
-      }
-
-      const mapped = (Array.isArray(data) ? data : []).map((r) => ({
-        id: r.id,
-        sessionId: r.session_id,
-        mentorId: r.mentor_id,
-        studentId: r.student_id,
-        studentName: r.reviewer_name || 'Student',
-        reviewerName: r.reviewer_name || 'Student',
-        rating: Number(r.rating) || 5,
-        comment: r.comment || '',
-        createdAt: r.created_at,
-      }));
-      setReviews(mapped);
-      return mapped;
+      const { data } = await reviewService.listReviews();
+      setReviews(data);
+      return data;
     } catch (err) {
-      console.error('Unexpected error loading reviews:', err);
+      console.error('Failed to load reviews:', err);
       return [];
     }
   }, []);
 
-  // Fetch platform_feedback from Supabase; resolve names from public_profiles
+  // Fetch platform_feedback via reviewService
   const fetchPlatformFeedback = useCallback(async (mentorRowsOverride = null) => {
     if (!isSupabaseConfigured || !supabase) return [];
     try {
-      const { data, error } = await supabase
-        .from('platform_feedback')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          console.error('Failed to load platform_feedback:', error);
-        }
-        return [];
-      }
-
-      const rows = Array.isArray(data) ? data : [];
-      const userIds = rows.map((r) => r.user_id).filter(Boolean);
-      const namesById = await fetchPublicProfileNames(userIds);
-
-      const mentorList = mentorRowsOverride || mentorsRef.current;
-      const mentorMap = Object.fromEntries(mentorList.map((m) => [m.id, m]));
-
-      const mapped = rows.map((r) => {
-        const mObj = mentorMap[r.user_id];
-        return {
-          id: r.id,
-          userId: r.user_id,
-          name: namesById[r.user_id] || 'NED Student',
-          role: mObj ? 'Mentor' : 'Student',
-          department: mObj?.department || 'NED University',
-          year: mObj?.year || '',
-          rating: Number(r.rating) || 5,
-          comment: r.comment || '',
-          date: r.created_at,
-        };
-      });
-      setPlatformFeedback(mapped);
-      return mapped;
+      const data = await reviewService.listPlatformFeedback(
+        mentorRowsOverride || mentorsRef.current
+      );
+      setPlatformFeedback(data);
+      return data;
     } catch (err) {
-      console.error('Unexpected error loading platform_feedback:', err);
+      console.error('Failed to load platform_feedback:', err);
       return [];
     }
   }, []);
 
-  // Fetch reports from Supabase (admin sees all via RLS); resolve names from public_profiles
+  // Fetch reports via reviewService
   const fetchReports = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return [];
     try {
-      const { data, error } = await supabase
-        .from('reports')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          console.error('Failed to load reports:', error);
-        }
-        return [];
-      }
-
-      const rows = Array.isArray(data) ? data : [];
-      const ids = [];
-      rows.forEach((r) => {
-        if (r.reporter_id) ids.push(r.reporter_id);
-        if (r.reported_user_id) ids.push(r.reported_user_id);
-      });
-      const namesById = await fetchPublicProfileNames(ids);
-
-      const mapped = rows.map((r) => ({
-        id: r.id,
-        reporterId: r.reporter_id,
-        reporterName: namesById[r.reporter_id] || 'NED User',
-        reportedUserId: r.reported_user_id,
-        reportedUserName: namesById[r.reported_user_id] || 'NED User',
-        threadId: r.request_id || null,
-        requestId: r.request_id || null,
-        reason: r.reason,
-        details: r.details,
-        status: (r.status || 'open').toLowerCase() === 'resolved' ? 'Resolved' : 'Open',
-        rawStatus: r.status || 'open',
-        createdAt: r.created_at,
-      }));
-      setReports(mapped);
-      return mapped;
+      const data = await reviewService.listReports();
+      setReports(data);
+      return data;
     } catch (err) {
-      console.error('Unexpected error loading reports:', err);
+      console.error('Failed to load reports:', err);
       return [];
     }
   }, []);
 
-  // Fetch flagged messages from Supabase (admin only, RLS enforces it)
+  // Fetch flagged messages via bookingService (admin only, RLS enforces it)
   const fetchFlaggedMessages = useCallback(async (sessionsOverride = null) => {
     if (!isSupabaseConfigured || !supabase) return [];
     try {
-      const { data, error } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('flagged', true)
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          console.error('Failed to load flagged messages:', error);
-        }
-        return [];
-      }
-
-      const rows = Array.isArray(data) ? data : [];
-      const senderIds = rows.map((r) => r.sender_id).filter(Boolean);
-      const namesById = await fetchPublicProfileNames(senderIds);
-
-      const sessList = sessionsOverride || sessionRequestsRef.current;
-      const sessById = Object.fromEntries(sessList.map((s) => [s.id, s]));
-
-      const mapped = rows.map((r) => {
-        const sess = sessById[r.request_id];
-        return {
-          id: r.id,
-          sessionId: r.request_id,
-          requestId: r.request_id,
-          subject: sess?.subject || 'Session Thread',
-          studentName: sess?.studentName || '',
-          mentorName: sess?.mentorName || '',
-          senderId: r.sender_id,
-          senderName: namesById[r.sender_id] || 'User',
-          text: r.body,
-          body: r.body,
-          flagged: true,
-          createdAt: r.created_at,
-        };
-      });
-      setFlaggedMessagesList(mapped);
-      return mapped;
+      const data = await bookingService.listFlaggedMessages(
+        sessionsOverride || sessionRequestsRef.current
+      );
+      setFlaggedMessagesList(data);
+      return data;
     } catch (err) {
-      console.error('Unexpected error loading flagged messages:', err);
+      console.error('Failed to load flagged messages:', err);
       return [];
     }
   }, []);
 
-  // Fetch session_requests from Supabase; resolve other users' names from public_profiles
+  // Fetch session_requests via bookingService
   const fetchSessions = useCallback(async ({ silent = false } = {}) => {
     if (!isSupabaseConfigured || !supabase) return [];
     if (!silent) {
@@ -633,42 +446,13 @@ export function AppProvider({ children }) {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('session_requests')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          const msg = error.message || 'Could not load sessions.';
-          setSessionsError(msg);
-          if (!silent) toast.error(msg);
-        }
-        return [];
-      }
-
-      const rows = Array.isArray(data) ? data : [];
-      const participantIds = [];
-      rows.forEach((r) => {
-        if (r.student_id) participantIds.push(r.student_id);
-        if (r.mentor_id) participantIds.push(r.mentor_id);
-        if (r.cancelled_by) participantIds.push(r.cancelled_by);
-      });
-
-      const namesById = await fetchPublicProfileNames(participantIds);
-
-      let mapped = [];
-      setSessionRequests((prev) => {
-        const prevMessagesById = Object.fromEntries(
-          prev.map((s) => [s.id, s.messages || []])
-        );
-        mapped = rows.map((row) =>
-          mapSupabaseSession(row, namesById, prevMessagesById[row.id] || [])
-        );
-        return mapped;
-      });
+      const prevMessagesById = Object.fromEntries(
+        sessionRequestsRef.current.map((s) => [s.id, s.messages || []])
+      );
+      const { data } = await bookingService.listSessions({ prevMessagesById });
+      setSessionRequests(data);
       setSessionsError(null);
-      return mapped;
+      return data;
     } catch (err) {
       const msg = err?.message || 'Failed to load sessions.';
       setSessionsError(msg);
@@ -679,7 +463,7 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  // Fetch own notifications from Supabase
+  // Fetch own notifications via bookingService
   const fetchNotifications = useCallback(async (userIdOverride = null, { silent = true } = {}) => {
     if (!isSupabaseConfigured || !supabase) return [];
     const uid = userIdOverride || currentUserRef.current?.id;
@@ -691,25 +475,10 @@ export function AppProvider({ children }) {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', uid)
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        if (error.code !== '42501') {
-          const msg = error.message || 'Could not load notifications.';
-          setNotificationsError(msg);
-          if (!silent) toast.error(msg);
-        }
-        return [];
-      }
-
-      const mapped = (Array.isArray(data) ? data : []).map(mapSupabaseNotification);
-      setNotifications(mapped);
+      const data = await bookingService.listNotifications(uid);
+      setNotifications(data);
       setNotificationsError(null);
-      return mapped;
+      return data;
     } catch (err) {
       const msg = err?.message || 'Could not load notifications.';
       setNotificationsError(msg);
@@ -736,31 +505,11 @@ export function AppProvider({ children }) {
       };
     }
 
-    try {
-      const { data, error } = await supabase.rpc('get_contact', {
-        p_request_id: requestId,
-      });
-
-      if (error) {
-        console.error('get_contact RPC failed:', error);
-        return null;
-      }
-
-      const row = Array.isArray(data) ? data[0] : data;
-      if (!row || (!row.email && !row.phone)) {
-        return null;
-      }
-
-      const contact = {
-        email: row.email || null,
-        phone: row.phone || null,
-      };
+    const contact = await bookingService.getContact(requestId);
+    if (contact) {
       setContactCache((prev) => ({ ...prev, [requestId]: contact }));
-      return contact;
-    } catch (err) {
-      console.error('Unexpected get_contact error:', err);
-      return null;
     }
+    return contact;
   }, []);
 
   // Load authenticated user's profile, mentor row, and all tables ONCE per user
@@ -910,6 +659,15 @@ export function AppProvider({ children }) {
         setAuthLoading(false);
         return;
       }
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryMode(true);
+        if (session?.user) {
+          setAuthUser(session.user);
+        }
+        setAuthTimedOut(false);
+        setAuthLoading(false);
+        return;
+      }
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
         setAuthUser(session.user);
         setAuthTimedOut(false);
@@ -966,6 +724,27 @@ export function AppProvider({ children }) {
       clearTimeout(safetyTimer);
     };
   }, [authUserId, hydrateUserFromSupabase]);
+
+  // Effect 3: Supabase Realtime subscription for live notifications & booking status updates
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !authUserId) return;
+
+    const unsubscribe = realtimeService.subscribeToUserRealtime(authUserId, {
+      onNotificationInsert: (rawRow) => {
+        const mapped = mapNotificationRow(rawRow);
+        setNotifications((prev) =>
+          prev.some((n) => n.id === mapped.id) ? prev : [mapped, ...prev]
+        );
+      },
+      onSessionChange: () => {
+        fetchSessions({ silent: true });
+      },
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [authUserId, fetchSessions]);
 
   // Mark data version updated in storage
   useEffect(() => {
@@ -1074,10 +853,14 @@ export function AppProvider({ children }) {
     }
 
     if (isSupabaseConfigured && supabase) {
+      const base = import.meta.env.BASE_URL || '/';
+      const emailRedirectTo = `${window.location.origin}${base.endsWith('/') ? base : `${base}/`}auth`;
+
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
         password,
         options: {
+          emailRedirectTo,
           data: { full_name: cleanName },
         },
       });
@@ -1086,9 +869,11 @@ export function AppProvider({ children }) {
         throw new Error(error.message || 'Could not create account.');
       }
 
-      // Supabase returns empty identities array when email is already registered and confirmation is on
+      // Supabase returns empty identities array when email is already registered and confirmation is enabled
       if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        throw new Error('An account with this email already exists.');
+        throw new Error(
+          'This NED email is already registered. Please Sign In or use Forgot Password to recover your account.'
+        );
       }
 
       const authUser = data?.user;
@@ -1096,7 +881,23 @@ export function AppProvider({ children }) {
         throw new Error('Sign up did not return a user record.');
       }
 
-      // Insert into profiles table (ignore 23505 if a DB trigger already created the row)
+      // When email confirmation is required, data.session is null.
+      // Do NOT log the user in or call profiles.insert as anon (on_auth_user_created trigger creates the profile).
+      if (!data.session) {
+        return {
+          id: authUser.id,
+          name: cleanName,
+          full_name: cleanName,
+          email: cleanEmail,
+          role: 'student',
+          mentorStatus: null,
+          rejectionReason: null,
+          needsEmailConfirmation: true,
+          requiresEmailConfirmation: true,
+        };
+      }
+
+      // Session exists (confirmation disabled): ensure profile row exists (ignore 23505 if trigger already created it)
       const { error: profileError } = await supabase
         .from('profiles')
         .insert({
@@ -1110,24 +911,11 @@ export function AppProvider({ children }) {
         throw new Error(profileError.message || 'Could not save user profile.');
       }
 
-      if (data.session) {
-        hydratedUserIdRef.current = authUser.id;
-        setAuthUser(authUser);
-        const hydrated = await hydrateUserFromSupabase(authUser);
-        setAuthLoading(false);
-        return hydrated;
-      }
-
-      return {
-        id: authUser.id,
-        name: cleanName,
-        full_name: cleanName,
-        email: cleanEmail,
-        role: 'student',
-        mentorStatus: null,
-        rejectionReason: null,
-        requiresEmailConfirmation: true,
-      };
+      hydratedUserIdRef.current = authUser.id;
+      setAuthUser(authUser);
+      const hydrated = await hydrateUserFromSupabase(authUser);
+      setAuthLoading(false);
+      return hydrated;
     }
 
     // Offline mock fallback
@@ -1182,6 +970,64 @@ export function AppProvider({ children }) {
   };
 
   const logOut = logout;
+
+  // Auth: Resend signup email confirmation link
+  const resendConfirmationEmail = useCallback(async (email) => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new Error('Please enter your NED email address.');
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Email confirmation requires Supabase to be configured.');
+    }
+    const base = import.meta.env.BASE_URL || '/';
+    const emailRedirectTo = `${window.location.origin}${base.endsWith('/') ? base : `${base}/`}auth`;
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: { emailRedirectTo },
+    });
+    if (error) {
+      throw new Error(error.message || 'Could not resend verification email.');
+    }
+    return true;
+  }, []);
+
+  // Auth: Send password reset email via Supabase Auth
+  const resetPassword = useCallback(async (email) => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new Error('Please enter your email address.');
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Password reset requires Supabase to be configured.');
+    }
+    const base = import.meta.env.BASE_URL || '/';
+    const redirectTo = `${window.location.origin}${base.endsWith('/') ? base : `${base}/`}auth`;
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo,
+    });
+    if (error) {
+      throw new Error(error.message || 'Could not send password reset email.');
+    }
+    return true;
+  }, []);
+
+  // Auth: Update password after clicking a recovery link
+  const updatePassword = useCallback(async (newPassword) => {
+    if (!newPassword || newPassword.length < 6) {
+      throw new Error('New password must be at least 6 characters.');
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      throw new Error('Password update requires Supabase to be configured.');
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      throw new Error(error.message || 'Could not update password.');
+    }
+    setPasswordRecoveryMode(false);
+    return true;
+  }, []);
 
   // Mentors query helpers: Excludes suspended mentors per Phase 5 Rule
   const getApprovedMentors = () => {
@@ -1243,29 +1089,11 @@ export function AppProvider({ children }) {
     if (!currentUser) throw new Error('Must be logged in to apply as a mentor.');
 
     if (isSupabaseConfigured && supabase) {
-      const payload = {
-        id: currentUser.id,
-        year: parseInt(applicationData.year, 10),
-        department: applicationData.department,
-        gpa: parseFloat(applicationData.gpa),
-        subjects: applicationData.subjects,
-        bio: applicationData.bio,
-        availability: applicationData.availability,
-        status: 'pending',
-        rejection_reason: null,
-      };
-
-      const { data, error } = await supabase
-        .from('mentors')
-        .upsert(payload, { onConflict: 'id' })
-        .select()
-        .single();
-
-      if (error) {
-        throw new Error(error.message || 'Could not submit mentor application.');
-      }
-
-      const mapped = mapSupabaseMentor(data, currentUser.name);
+      const mapped = await skillService.upsertMentorApplication(
+        currentUser.id,
+        applicationData,
+        currentUser.name
+      );
 
       setCurrentUser((prev) =>
         prev
@@ -1427,79 +1255,66 @@ export function AppProvider({ children }) {
     }
   };
 
-  // Phase 5: Suspend/Unsuspend mentor toggle
+  // Phase 5: Suspend/Unsuspend mentor toggle (optimistic UI update with rollback on error)
   const suspendMentor = async (mentorId, suspended) => {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('mentors')
-        .update({ suspended })
-        .eq('id', mentorId);
-      if (error) {
-        toast.error(error.message || 'Could not update mentor visibility.');
-        return;
-      }
-    }
+    const previousMentors = mentorsRef.current;
     setMentors((prev) =>
       prev.map((m) => (m.id === mentorId ? { ...m, suspended } : m))
     );
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await skillService.setMentorSuspended(mentorId, suspended);
+      } catch (err) {
+        setMentors(previousMentors);
+        toast.error(err?.message || 'Could not update mentor visibility.');
+      }
+    }
   };
 
   // Phase 5: Update mentor weekly availability
   const updateAvailability = async (mentorId, newAvailability) => {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('mentors')
-        .update({ availability: newAvailability })
-        .eq('id', mentorId);
-      if (error) {
-        console.error('Failed to update availability in Supabase:', error);
-      }
-    }
+    const previousMentors = mentorsRef.current;
     setMentors((prev) =>
       prev.map((m) => (m.id === mentorId ? { ...m, availability: newAvailability } : m))
     );
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await skillService.updateMentorAvailability(mentorId, newAvailability);
+      } catch (err) {
+        setMentors(previousMentors);
+        toast.error(err?.message || 'Could not update availability.');
+      }
+    }
   };
 
-  // Phase 5: Study Resources (Add & Delete) backed by Supabase `resources` table
+  // Phase 5: Study Resources (Add & Delete) backed by skillService (Zod validated + optimistic delete)
   const addResource = async (mentorId, { title, link, url, subject }) => {
     const cleanUrl = (url || link || '').trim();
     const cleanTitle = (title || '').trim();
 
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('resources')
-        .insert({
-          mentor_id: mentorId,
+      try {
+        const mapped = await skillService.createResource({
+          mentorId,
           title: cleanTitle,
           url: cleanUrl,
           subject,
-        })
-        .select()
-        .single();
+        });
 
-      if (error) {
-        toast.error(error.message || 'Could not add study resource.');
-        throw new Error(error.message || 'Could not add study resource.');
+        setMentors((prev) =>
+          prev.map((m) =>
+            m.id === mentorId
+              ? { ...m, resources: [mapped, ...(m.resources || [])] }
+              : m
+          )
+        );
+        return mapped;
+      } catch (err) {
+        toast.error(err?.message || 'Could not add study resource.');
+        throw err;
       }
-
-      const mapped = {
-        id: data.id,
-        mentorId: data.mentor_id,
-        title: data.title,
-        url: data.url,
-        link: data.url,
-        subject: data.subject,
-        createdAt: data.created_at,
-      };
-
-      setMentors((prev) =>
-        prev.map((m) =>
-          m.id === mentorId
-            ? { ...m, resources: [mapped, ...(m.resources || [])] }
-            : m
-        )
-      );
-      return mapped;
     }
 
     const newRes = {
@@ -1526,18 +1341,7 @@ export function AppProvider({ children }) {
   };
 
   const deleteResource = async (mentorId, resourceId) => {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('resources')
-        .delete()
-        .eq('id', resourceId);
-
-      if (error) {
-        toast.error(error.message || 'Could not delete resource.');
-        throw new Error(error.message || 'Could not delete resource.');
-      }
-    }
-
+    const previousMentors = mentorsRef.current;
     setMentors((prev) =>
       prev.map((m) => {
         if (m.id === mentorId) {
@@ -1549,6 +1353,16 @@ export function AppProvider({ children }) {
         return m;
       })
     );
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        await skillService.deleteResource(resourceId);
+      } catch (err) {
+        setMentors(previousMentors);
+        toast.error(err?.message || 'Could not delete resource.');
+        throw err;
+      }
+    }
   };
 
   // Notifications Helper (inserts into Supabase notifications table when configured)
@@ -1688,61 +1502,13 @@ export function AppProvider({ children }) {
     const duration = Math.max(60, parseInt(requestData.durationMinutes, 10) || 60);
 
     if (isSupabaseConfigured && supabase) {
-      // Also check Supabase directly for duplicate pending request
-      const { data: dupRows } = await supabase
-        .from('session_requests')
-        .select('id')
-        .eq('student_id', currentUser.id)
-        .eq('mentor_id', requestData.mentorId)
-        .eq('subject', requestData.subject)
-        .eq('preferred_slot', requestData.preferredSlot)
-        .eq('status', 'requested')
-        .limit(1);
-
-      if (Array.isArray(dupRows) && dupRows.length > 0) {
-        throw new Error(
-          `You already have an active request for ${requestData.preferredSlot} (${requestData.subject}). Check 'My Sessions' to view status.`
-        );
-      }
-
-      const { data, error } = await supabase
-        .from('session_requests')
-        .insert({
-          student_id: currentUser.id,
-          mentor_id: requestData.mentorId,
-          subject: requestData.subject,
-          preferred_slot: requestData.preferredSlot,
-          description: requestData.description,
-          status: 'requested',
-          duration_minutes: duration,
-        })
-        .select()
-        .single();
-
-      if (error) {
-        throw new Error(error.message || 'Could not submit session request.');
-      }
-
-      // Seed initial description as the first thread message
-      if (requestData.description?.trim()) {
-        const { error: msgErr } = await supabase.from('messages').insert({
-          request_id: data.id,
-          sender_id: currentUser.id,
-          body: requestData.description.trim(),
-          flagged: hasSensitiveContent(requestData.description),
-          is_system: false,
-        });
-        if (msgErr) {
-          console.error('Failed to insert initial session message:', msgErr);
-        }
-      }
-
-      await addNotification({
-        userId: requestData.mentorId,
-        title: 'New Session Request',
-        body: `${currentUser.name} requested a ${duration}m session on ${requestData.subject}.`,
-        type: 'session_requested',
-        link: '/sessions',
+      const data = await bookingService.createSession(currentUser.id, {
+        mentorId: requestData.mentorId,
+        subject: requestData.subject,
+        preferredSlot: requestData.preferredSlot,
+        description: requestData.description,
+        durationMinutes: duration,
+        isGroupSession: Boolean(requestData.isGroupSession),
       });
 
       await fetchSessions({ silent: true });
@@ -1835,57 +1601,20 @@ export function AppProvider({ children }) {
     const targetReq = sessionRequests.find((r) => r.id === requestId);
 
     if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('session_requests')
-        .update({
-          status: 'accepted',
-          confirmed_time: confirmedTime,
-          duration_minutes: durationMinutes,
-          meeting_link: meetingLink,
-        })
-        .eq('id', requestId);
-
-      if (error) {
-        toast.error(error.message || 'Could not accept session request.');
-        throw new Error(error.message || 'Could not accept session request.');
-      }
-
-      const messagesToInsert = [
-        {
-          request_id: requestId,
-          sender_id: currentUser.id,
-          body: systemBody,
-          flagged: false,
-          is_system: true,
-        },
-      ];
-      if (note && note.trim()) {
-        messagesToInsert.push({
-          request_id: requestId,
-          sender_id: currentUser.id,
-          body: note.trim(),
-          flagged: hasSensitiveContent(note),
-          is_system: false,
+      try {
+        await bookingService.acceptSession(currentUser.id, targetReq?.studentId, {
+          requestId,
+          confirmedTime,
+          durationMinutes,
+          meetingLink,
+          note,
         });
+        await fetchSessions({ silent: true });
+        return;
+      } catch (err) {
+        toast.error(err?.message || 'Could not accept session request.');
+        throw err;
       }
-
-      const { error: msgErr } = await supabase.from('messages').insert(messagesToInsert);
-      if (msgErr) {
-        console.error('Failed to insert confirmation system message:', msgErr);
-      }
-
-      if (targetReq?.studentId) {
-        await addNotification({
-          userId: targetReq.studentId,
-          title: 'Session Accepted!',
-          body: 'Your mentor accepted the session. Meeting link generated.',
-          type: 'session_accepted',
-          link: '/sessions',
-        });
-      }
-
-      await fetchSessions({ silent: true });
-      return;
     }
 
     // Offline mock fallback
@@ -2462,75 +2191,19 @@ export function AppProvider({ children }) {
         throw new Error('You must be signed in to submit a review.');
       }
 
-      // 1. Insert review row (RLS enforces student owns this completed session; session_id is unique)
-      const { data: reviewRow, error: revErr } = await supabase
-        .from('reviews')
-        .insert({
-          session_id: sessionId,
-          mentor_id: mentorId,
-          student_id: currentUser.id,
-          rating: avgRating,
-          comment: cleanComment,
-          reviewer_name: reviewerName,
-        })
-        .select()
-        .single();
-
-      if (revErr) {
-        if (revErr.code === '23505') {
-          throw new Error('You have already submitted a review for this session.');
-        }
-        if (revErr.code === '42501') {
-          throw new Error(
-            'Review could not be published. Reviews are only allowed for your own completed sessions.'
-          );
-        }
-        throw new Error(revErr.message || 'Could not publish your review. Please try again.');
-      }
-
-      // 2. Mark session_requests.feedback_given = true
-      const { error: sessErr } = await supabase
-        .from('session_requests')
-        .update({ feedback_given: true })
-        .eq('id', sessionId);
-
-      if (sessErr) {
-        console.error('Failed to update feedback_given on session_requests:', sessErr);
-      }
-
-      // 3. Insert platform part into platform_feedback
-      const { error: pfErr } = await supabase.from('platform_feedback').insert({
-        user_id: currentUser.id,
-        rating: Number(platformRating) || 5,
-        comment: cleanPlatformComment,
+      const mappedReview = await reviewService.submitReview(currentUser.id, {
+        sessionId,
+        mentorId,
+        teachingRating,
+        clarityRating,
+        punctualityRating,
+        overallRating,
+        comment: cleanComment,
+        reviewerName,
+        platformRating,
+        platformSuggestion: cleanPlatformComment,
       });
 
-      if (pfErr) {
-        console.error('Failed to insert platform_feedback:', pfErr);
-      }
-
-      // 4. Notify mentor
-      await addNotification({
-        userId: mentorId,
-        title: 'New Student Review Received',
-        body: `${reviewerName} gave you ${avgRating}★ for your recent session!`,
-        type: 'feedback_received',
-        link: `/mentors/${mentorId}`,
-      });
-
-      const mappedReview = {
-        id: reviewRow.id,
-        sessionId: reviewRow.session_id,
-        mentorId: reviewRow.mentor_id,
-        studentId: reviewRow.student_id,
-        studentName: reviewRow.reviewer_name,
-        reviewerName: reviewRow.reviewer_name,
-        rating: Number(reviewRow.rating),
-        comment: reviewRow.comment,
-        createdAt: reviewRow.created_at,
-      };
-
-      // Update local state immediately and refresh from DB
       setReviews((prev) => [mappedReview, ...prev.filter((r) => r.id !== mappedReview.id)]);
       setSessionRequests((prev) =>
         prev.map((s) => (s.id === sessionId ? { ...s, feedbackGiven: true } : s))
@@ -2539,6 +2212,7 @@ export function AppProvider({ children }) {
       await Promise.all([
         fetchReviews(),
         fetchPlatformFeedback(),
+        fetchMentors(),
         fetchSessions({ silent: true }),
       ]);
 
@@ -2897,6 +2571,7 @@ export function AppProvider({ children }) {
     () => ({
       authLoading,
       authTimedOut,
+      passwordRecoveryMode,
       mentorsLoading,
       isSupabaseConfigured,
       refreshMentors: fetchMentors,
@@ -2926,6 +2601,9 @@ export function AppProvider({ children }) {
       signUp,
       logout,
       logOut,
+      resendConfirmationEmail,
+      resetPassword,
+      updatePassword,
       getApprovedMentors,
       getAllApprovedMentors,
       getMentorById,
@@ -2964,10 +2642,14 @@ export function AppProvider({ children }) {
     [
       authLoading,
       authTimedOut,
+      passwordRecoveryMode,
       mentorsLoading,
       fetchMentors,
       fetchSessions,
       fetchNotifications,
+      resendConfirmationEmail,
+      resetPassword,
+      updatePassword,
       sessionsLoading,
       sessionsError,
       notificationsLoading,

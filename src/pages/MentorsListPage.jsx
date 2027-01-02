@@ -12,6 +12,7 @@ import {
 import { SectionWrapper } from '../components/SectionWrapper';
 import { GlowSearchBar } from '../components/GlowSearchBar';
 import { GettingStartedChecklist } from '../components/GettingStartedChecklist';
+import { Skeleton } from '../components/ui/skeleton';
 import {
   Sheet,
   SheetContent,
@@ -20,6 +21,7 @@ import {
   SheetTrigger,
 } from '../components/ui/sheet';
 import { useApp } from '../context/AppContext';
+import { useDebounce } from '../hooks/useDebounce';
 import { rankMentors } from '../lib/ranking';
 import { getMentorStats } from '../lib/mentorStats';
 import { featuredSubjects } from '../data/mockData';
@@ -42,12 +44,13 @@ const DAYS = ['Any Day', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function MentorsListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { getApprovedMentors, reviews, sessionRequests } = useApp();
+  const { getApprovedMentors, mentorsLoading, reviews, sessionRequests } = useApp();
 
   const urlSubject = searchParams.get('subject') || '';
   const urlQuery = searchParams.get('q') || searchParams.get('search') || '';
 
   const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const debouncedSearchQuery = useDebounce(searchQuery, 200);
   const [selectedSubject, setSelectedSubject] = useState(urlSubject);
   const [selectedDept, setSelectedDept] = useState('All Departments');
   const [selectedYear, setSelectedYear] = useState('all');
@@ -126,8 +129,8 @@ export function MentorsListPage() {
 
   const filteredMentors = useMemo(() => {
     let list = approvedMentors.filter((m) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+      if (debouncedSearchQuery.trim()) {
+        const q = debouncedSearchQuery.toLowerCase();
         const nameMatch = m.name?.toLowerCase().includes(q);
         const deptMatch = m.department?.toLowerCase().includes(q);
         const subMatch = m.subjects?.some((s) => getSubjectName(s).toLowerCase().includes(q));
@@ -176,7 +179,7 @@ export function MentorsListPage() {
     approvedMentors,
     reviews,
     sessionRequests,
-    searchQuery,
+    debouncedSearchQuery,
     selectedSubject,
     selectedDept,
     selectedYear,
@@ -399,7 +402,26 @@ export function MentorsListPage() {
             </div>
 
             {/* MENTOR LISTING: ROW/LIST LAYOUT */}
-            {filteredMentors.length > 0 ? (
+            {mentorsLoading && approvedMentors.length === 0 ? (
+              <div className="bg-white border border-[var(--line)] rounded-[28px] overflow-hidden divide-y divide-[var(--line)]">
+                {[1, 2, 3, 4].map((idx) => (
+                  <div key={idx} className="p-5 sm:p-6 flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-4 flex-1">
+                      <Skeleton className="size-12 rounded-full shrink-0" />
+                      <div className="space-y-2 flex-1 max-w-md">
+                        <Skeleton className="h-4 w-44" />
+                        <Skeleton className="h-3 w-full" />
+                        <div className="flex gap-2 pt-1">
+                          <Skeleton className="h-5 w-20 rounded-full" />
+                          <Skeleton className="h-5 w-24 rounded-full" />
+                        </div>
+                      </div>
+                    </div>
+                    <Skeleton className="h-9 w-28 rounded-full shrink-0" />
+                  </div>
+                ))}
+              </div>
+            ) : filteredMentors.length > 0 ? (
               <div className="bg-white border border-[var(--line)] rounded-[28px] overflow-hidden divide-y divide-[var(--line)] stagger-grid">
                 {filteredMentors.map((m) => {
                   const initials = m.name.split(' ').map((n) => n[0]).join('').slice(0, 2);

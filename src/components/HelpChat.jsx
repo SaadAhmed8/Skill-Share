@@ -6,9 +6,12 @@ import {
   X,
   PaperPlaneTilt,
   ArrowRight,
+  ThumbsUp,
+  ThumbsDown,
+  BookOpenText,
 } from '@phosphor-icons/react';
 import { useApp } from '../context/AppContext';
-import { findBotResponse } from '../lib/helpBot';
+import { helpRagService } from '../services';
 import { cn } from '../lib/utils';
 
 export function HelpChat() {
@@ -18,6 +21,7 @@ export function HelpChat() {
 
   const [isOpen, setIsOpen] = useState(false);
   const [inputText, setInputText] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
   const [messages, setMessages] = useState(() => {
     try {
       const saved = sessionStorage.getItem('skill_share_help_messages');
@@ -57,7 +61,7 @@ export function HelpChat() {
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isOpen]);
+  }, [messages, isLoading, isOpen]);
 
   // Handle focus movement & Escape key
   useEffect(() => {
@@ -89,9 +93,23 @@ export function HelpChat() {
     localStorage.setItem('skill_share_help_dismissed', 'true');
   };
 
-  const handleSend = (textToSend) => {
+  const navigateToPath = (path) => {
+    if (!path) return;
+    if (path.startsWith('/#')) {
+      navigate('/');
+      setTimeout(() => {
+        const id = path.replace('/#', '');
+        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+      }, 150);
+    } else {
+      navigate(path);
+    }
+    setIsOpen(false);
+  };
+
+  const handleSend = async (textToSend) => {
     const text = (textToSend || inputText).trim();
-    if (!text) return;
+    if (!text || isLoading) return;
 
     const userMsg = {
       id: `u-${Date.now()}`,
@@ -100,21 +118,40 @@ export function HelpChat() {
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const nextHistory = [...messages, userMsg];
+    setMessages(nextHistory);
     setInputText('');
+    setIsLoading(true);
 
-    // Brain matching
-    const res = findBotResponse(text);
-    setTimeout(() => {
+    try {
+      const res = await helpRagService.ask({
+        question: text,
+        conversationHistory: nextHistory,
+      });
+
       const botMsg = {
         id: `b-${Date.now()}`,
         from: 'bot',
-        text: res ? res.answer : "I couldn't find an answer to that. Please check our FAQ or contact admin.",
-        actions: res ? res.actions : [],
+        text: res.answer,
+        citations: res.citations || [],
+        actions: res.actions || [],
+        analyticsId: res.analyticsId || null,
+        feedback: null,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, botMsg]);
-    }, 250);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleFeedback = async (msgId, analyticsId, helpful) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, feedback: helpful ? 'up' : 'down' } : m))
+    );
+    if (analyticsId) {
+      await helpRagService.submitFeedback({ analyticsId, helpful });
+    }
   };
 
   const handleClearChat = () => {
@@ -132,15 +169,15 @@ export function HelpChat() {
     sessionStorage.removeItem('skill_share_help_messages');
   };
 
-  // Context-aware quick reply chips based on role and current page
+  // Context-aware starter questions based on role and current page
   const getQuickReplies = () => {
     const isMentorsPage = location.pathname.startsWith('/mentors');
     const isLanding = location.pathname === '/';
 
     if (!currentUser) {
-      if (isLanding) return ['How does it work?', 'Is it free?', 'How to sign up'];
+      if (isLanding) return ['How does it work?', 'Is it free?', 'What email format is required?'];
       if (isMentorsPage) return ['How do I request a session?', 'Is it free?', 'GPA minimum'];
-      return ['What is Skill Share?', 'Is it free?', 'Sign up'];
+      return ['What is Skill Share?', 'Is it free?', 'How to sign up'];
     }
 
     if (currentUser.role === 'mentor') {
@@ -155,7 +192,7 @@ export function HelpChat() {
     if (isMentorsPage) {
       return ['How do I request a session?', 'How does ranking work?', 'Are sessions free?'];
     }
-    return ['How do I request a session?', 'What happens after I request?', 'How to leave feedback'];
+    return ['How do I request a session?', 'When do contacts unlock?', 'How to leave feedback'];
   };
 
   return (
@@ -251,7 +288,25 @@ export function HelpChat() {
                       : 'bg-[var(--snow)] text-[var(--ink)] border border-[var(--line)]'
                   )}
                 >
-                  <p>{m.text}</p>
+                  <p className="whitespace-pre-wrap">{m.text}</p>
+
+                  {/* Clickable Source Citation Chips from RAG */}
+                  {m.citations && m.citations.length > 0 && (
+                    <div className="mt-2 pt-2 border-t border-[var(--line)] flex flex-wrap gap-1.5">
+                      {m.citations.map((cit) => (
+                        <button
+                          key={`${cit.title}-${cit.section}`}
+                          type="button"
+                          onClick={() => navigateToPath(cit.path)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[var(--line)] hover:border-[var(--ink)] text-[10px] font-semibold text-[var(--green-900)] transition-colors cursor-pointer"
+                          title={`Open ${cit.section}`}
+                        >
+                          <BookOpenText className="size-3 shrink-0" weight="bold" />
+                          <span>{cit.section}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Optional Action Buttons */}
                   {m.actions && m.actions.length > 0 && (
@@ -260,19 +315,8 @@ export function HelpChat() {
                         <button
                           key={act.path}
                           type="button"
-                          onClick={() => {
-                            if (act.path.startsWith('/#')) {
-                              navigate('/');
-                              setTimeout(() => {
-                                const id = act.path.replace('/#', '');
-                                document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-                              }, 150);
-                            } else {
-                              navigate(act.path);
-                            }
-                            setIsOpen(false);
-                          }}
-                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--ink)] text-white text-[11px] font-semibold hover:bg-[var(--green-900)] transition-colors"
+                          onClick={() => navigateToPath(act.path)}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[var(--ink)] text-white text-[11px] font-semibold hover:bg-[var(--green-900)] transition-colors cursor-pointer"
                         >
                           <span>{act.label}</span>
                           <ArrowRight className="size-3" weight="bold" />
@@ -280,10 +324,53 @@ export function HelpChat() {
                       ))}
                     </div>
                   )}
+
+                  {/* Thumbs-up / Thumbs-down helpful feedback */}
+                  {m.from === 'bot' && m.id !== 'initial' && !m.id.startsWith('init-') && (
+                    <div className="mt-2 pt-1.5 border-t border-[var(--line)]/70 flex items-center justify-between gap-2 text-[10px] text-[var(--gray-600)]">
+                      <span>{m.feedback ? 'Thanks for your feedback!' : 'Was this helpful?'}</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleFeedback(m.id, m.analyticsId, true)}
+                          aria-label="Mark answer helpful"
+                          className={cn(
+                            'p-1 rounded-full transition-colors cursor-pointer',
+                            m.feedback === 'up'
+                              ? 'bg-[var(--mint)] text-[var(--green-900)]'
+                              : 'hover:bg-white text-[var(--gray-600)]'
+                          )}
+                        >
+                          <ThumbsUp className="size-3.5" weight={m.feedback === 'up' ? 'fill' : 'regular'} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleFeedback(m.id, m.analyticsId, false)}
+                          aria-label="Mark answer not helpful"
+                          className={cn(
+                            'p-1 rounded-full transition-colors cursor-pointer',
+                            m.feedback === 'down'
+                              ? 'bg-red-50 text-[var(--error)]'
+                              : 'hover:bg-white text-[var(--gray-600)]'
+                          )}
+                        >
+                          <ThumbsDown className="size-3.5" weight={m.feedback === 'down' ? 'fill' : 'regular'} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <span className="text-[10px] text-[var(--gray-400)] mt-0.5 px-2">{m.time}</span>
               </div>
             ))}
+
+            {isLoading && (
+              <div className="flex flex-col items-start">
+                <div className="max-w-[85%] rounded-[20px] px-3.5 py-2.5 text-xs bg-[var(--snow)] text-[var(--gray-600)] border border-[var(--line)]">
+                  Searching Help docs...
+                </div>
+              </div>
+            )}
             <div ref={messagesEndRef} />
           </div>
 
@@ -295,8 +382,9 @@ export function HelpChat() {
                 <button
                   key={qr}
                   type="button"
+                  disabled={isLoading}
                   onClick={() => handleSend(qr)}
-                  className="px-3 py-1 rounded-full bg-white border border-[var(--line)] text-xs font-semibold text-[var(--ink)] hover:border-[var(--ink)] transition-colors cursor-pointer"
+                  className="px-3 py-1 rounded-full bg-white border border-[var(--line)] text-xs font-semibold text-[var(--ink)] hover:border-[var(--ink)] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {qr}
                 </button>
@@ -318,11 +406,12 @@ export function HelpChat() {
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder="Ask a question or topic..."
+              maxLength={600}
               className="flex-1 px-4 py-2.5 text-xs rounded-[14px] border border-[var(--line)] bg-[var(--snow)] text-[var(--ink)] focus:outline-none focus:border-[var(--ink)]"
             />
             <button
               type="submit"
-              disabled={!inputText.trim()}
+              disabled={!inputText.trim() || isLoading}
               className="p-2.5 rounded-full bg-[var(--ink)] text-white disabled:opacity-40 hover:bg-[var(--green-900)] transition-colors cursor-pointer"
               aria-label="Send message"
             >

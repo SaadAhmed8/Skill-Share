@@ -23,6 +23,7 @@ import { CertificateModal } from './CertificateModal';
 import { useApp } from '../context/AppContext';
 import { getSubjectName, CERTIFICATE_MIN_HOURS } from '../lib/utils';
 import { getMentorStats } from '../lib/mentorStats';
+import { getSafeExternalUrl } from '../lib/validators';
 import { toast } from 'sonner';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -341,11 +342,11 @@ export function MentorDashboard() {
                   >
                     Open Thread
                   </button>
-                  {session.meetingLink && (
+                  {getSafeExternalUrl(session.meetingLink) && (
                     <a
-                      href={session.meetingLink}
+                      href={getSafeExternalUrl(session.meetingLink)}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="px-5 py-2 rounded-full bg-[var(--ink)] text-white hover:bg-[var(--green-900)] text-xs font-semibold"
                     >
                       Join Meeting
@@ -545,14 +546,20 @@ export function MentorDashboard() {
               >
                 <div className="truncate">
                   <p className="font-bold text-[var(--ink)] truncate">{res.title}</p>
-                  <a
-                    href={res.link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[11px] text-[var(--green-600)] hover:underline truncate block"
-                  >
-                    {res.link}
-                  </a>
+                  {getSafeExternalUrl(res.link) ? (
+                    <a
+                      href={getSafeExternalUrl(res.link)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] text-[var(--green-600)] hover:underline truncate block"
+                    >
+                      {res.link}
+                    </a>
+                  ) : (
+                    <span className="text-[11px] text-[var(--gray-600)] truncate block">
+                      Invalid link
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">

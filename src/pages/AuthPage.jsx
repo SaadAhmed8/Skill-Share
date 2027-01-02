@@ -1,13 +1,29 @@
 // src/pages/AuthPage.jsx
-import React from 'react';
-import { useSearchParams, Navigate } from 'react-router-dom';
+import React, { useEffect, useRef } from 'react';
+import { useSearchParams, useLocation, Navigate } from 'react-router-dom';
 import { SectionWrapper } from '../components/SectionWrapper';
 import { AuthCard } from '../components/AuthCard';
 import { useApp } from '../context/AppContext';
+import { toast } from 'sonner';
 
 export function AuthPage() {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const { currentUser, authLoading, authTimedOut } = useApp();
+  const isEmailCallbackRef = useRef(
+    Boolean(
+      searchParams.get('code') ||
+      (location.hash && location.hash.includes('access_token='))
+    )
+  );
+  const notifiedVerifiedRef = useRef(false);
+
+  useEffect(() => {
+    if (isEmailCallbackRef.current && currentUser && !notifiedVerifiedRef.current) {
+      notifiedVerifiedRef.current = true;
+      toast.success('NED email verified! Welcome to Skill Share.');
+    }
+  }, [currentUser]);
 
   // If user specifically opened ?tab=mentor, redirect cleanly to /become-a-mentor
   if (searchParams.get('tab') === 'mentor') {

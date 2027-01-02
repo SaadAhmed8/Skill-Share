@@ -1,6 +1,6 @@
 // src/App.jsx
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -15,41 +15,8 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { ScrollToHash } from './components/ScrollToHash';
 import { PageTransition } from './components/PageTransition';
 import { HelpChat } from './components/HelpChat';
+import { RequireAuth, RequireRole } from './components/RouteGuards';
 import { Toaster } from 'sonner';
-import { useApp } from './context/AppContext';
-
-// Protected route: requires auth, waits for async Supabase session, saves target path
-function RequireAuth({ children }) {
-  const { currentUser, authLoading, authTimedOut } = useApp();
-  const location = useLocation();
-  if (authLoading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center text-sm text-[var(--gray-600)]">
-        Loading...
-      </div>
-    );
-  }
-  if (authTimedOut && !currentUser) {
-    return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4 text-center">
-        <p className="text-sm text-[var(--gray-600)]">
-          Connection is taking longer than expected. Please reload the page.
-        </p>
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="px-5 py-2 rounded-full bg-[var(--ink)] text-white text-xs font-semibold cursor-pointer"
-        >
-          Reload
-        </button>
-      </div>
-    );
-  }
-  if (!currentUser) {
-    return <Navigate to="/" state={{ from: location.pathname }} replace />;
-  }
-  return children;
-}
 
 function AppRoutes() {
   return (
@@ -84,9 +51,9 @@ function AppRoutes() {
       <Route
         path="/dashboard"
         element={
-          <RequireAuth>
+          <RequireRole allowedRoles={['admin', 'mentor']} allowMentorApplicant={true}>
             <DashboardPage />
-          </RequireAuth>
+          </RequireRole>
         }
       />
       <Route path="*" element={<NotFoundPage />} />

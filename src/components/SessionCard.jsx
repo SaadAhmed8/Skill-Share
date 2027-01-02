@@ -9,6 +9,7 @@ import {
   LockOpen,
 } from '@phosphor-icons/react';
 import { isStartingSoon } from '../lib/utils';
+import { getSafeExternalUrl } from '../lib/validators';
 import { useApp } from '../context/AppContext';
 import { toast } from 'sonner';
 
@@ -252,11 +253,11 @@ export function SessionCard({
                 Cancel
               </button>
 
-              {session.meetingLink && (
+              {getSafeExternalUrl(session.meetingLink) && (
                 <a
-                  href={session.meetingLink}
+                  href={getSafeExternalUrl(session.meetingLink)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="px-4 py-1.5 rounded-[6px] bg-[#0F2240] text-[#F7F4EE] hover:bg-[#1F3C6B] text-xs font-semibold cursor-pointer transition-colors"
                 >
                   Join Meeting

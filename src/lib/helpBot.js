@@ -3,7 +3,7 @@
 export const HELP_INTENTS = [
   {
     id: 'what-is',
-    keywords: ['what is', 'skill share', 'kya hai', 'purpose', 'about', 'platform'],
+    keywords: ['what is skill share', 'skill share', 'kya hai', 'about skill share', 'about platform'],
     answer: 'Skill Share is a peer mentoring platform at NED University of Engineering & Technology. It connects junior students with experienced seniors for free, 1-on-1 academic guidance.',
     actions: [
       { label: 'View Mentors', path: '/mentors' },
@@ -12,7 +12,7 @@ export const HELP_INTENTS = [
   },
   {
     id: 'is-free',
-    keywords: ['free', 'cost', 'fee', 'charge', 'price', 'paisa', 'paise', 'fees', 'free hai'],
+    keywords: ['is it free', 'free for', 'cost', 'tuition fee', 'charge', 'price', 'paisa', 'paise', 'free hai'],
     answer: 'Yes, Skill Share is 100% free. Mentors volunteer their time to give back to the NED community, and hours count toward community engagement certificates.',
     actions: [{ label: 'Find a Mentor', path: '/mentors' }],
   },
@@ -105,13 +105,25 @@ export function findBotResponse(input) {
 
   const query = input.toLowerCase().trim();
 
-  // Match keyword intents
+  // Score each intent by most specific / longest keyword match
+  let bestIntent = null;
+  let bestScore = 0;
+
   for (const intent of HELP_INTENTS) {
+    let score = 0;
     for (const kw of intent.keywords) {
       if (query.includes(kw)) {
-        return intent;
+        score += kw.length + (kw.includes(' ') ? 6 : 2);
       }
     }
+    if (score > bestScore) {
+      bestScore = score;
+      bestIntent = intent;
+    }
+  }
+
+  if (bestIntent) {
+    return bestIntent;
   }
 
   // Fallback when nothing matches

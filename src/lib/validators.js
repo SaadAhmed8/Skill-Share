@@ -30,9 +30,11 @@ export const PHONE_NUMBER_REGEX = /(?:\+?\d[\d\s\-()]{8,}\d)/;
  */
 export function hasSensitiveContent(text) {
   if (!text || typeof text !== 'string') return false;
-  const lower = text.toLowerCase();
+  // Cap length before regex matching to eliminate any ReDoS risk
+  const bounded = text.length > 4000 ? text.slice(0, 4000) : text;
+  const lower = bounded.toLowerCase();
   const hasKeyword = SENSITIVE_KEYWORDS.some((kw) => lower.includes(kw));
-  const hasPhone = PHONE_NUMBER_REGEX.test(text);
+  const hasPhone = PHONE_NUMBER_REGEX.test(bounded);
   return hasKeyword || hasPhone;
 }
 
@@ -41,7 +43,7 @@ export function hasSensitiveContent(text) {
  * name + 7 digits + @cloud.neduet.edu.pk
  */
 export function validateUniversityEmail(email) {
-  if (!email || typeof email !== 'string') return false;
+  if (!email || typeof email !== 'string' || email.length > 254) return false;
   const normalized = email.trim().toLowerCase();
   return NED_EMAIL_REGEX.test(normalized);
 }
@@ -50,8 +52,54 @@ export function validateUniversityEmail(email) {
  * Basic email syntax check (used on Log in to allow admin accounts created in Supabase)
  */
 export function isValidEmailSyntax(email) {
-  if (!email || typeof email !== 'string') return false;
+  if (!email || typeof email !== 'string' || email.length > 254) return false;
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim().toLowerCase());
+}
+
+/**
+ * Validates external URLs strictly allowing only http: and https: protocols.
+ * Rejects javascript:, data:, vbscript:, and malformed URLs.
+ * Returns the safe href string or null if unsafe.
+ */
+export function getSafeExternalUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.length > 2048) return null;
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Escapes PostgREST filter metacharacters (comma, parens, wildcard *, %, backslash)
+ * so user search queries cannot inject extra filter clauses into .or() / .ilike().
+ */
+export function escapePostgrestFilter(input) {
+  if (!input || typeof input !== 'string') return '';
+  return input
+    .trim()
+    .slice(0, 100)
+    .replace(/[\\,()*%]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Escapes HTML special characters for safe interpolation into HTML templates/emails.
+ */
+export function escapeHtml(input) {
+  if (input == null) return '';
+  return String(input)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /**

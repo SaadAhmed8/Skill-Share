@@ -1,11 +1,13 @@
 // src/components/AuthCard.jsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   Eye,
   EyeSlash,
   ArrowRight,
   CaretDown,
+  EnvelopeSimple,
+  ArrowLeft,
 } from '@phosphor-icons/react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { CodeOfConductModal } from './CodeOfConductModal';
@@ -21,11 +23,57 @@ import { toast } from 'sonner';
 export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentorLink = true }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { logIn, signUp, users, isSupabaseConfigured } = useApp();
+  const {
+    logIn,
+    signUp,
+    resendConfirmationEmail,
+    resetPassword,
+    updatePassword,
+    passwordRecoveryMode,
+    users,
+    isSupabaseConfigured,
+  } = useApp();
 
   const normalizedInitialTab = initialTab === 'signup' ? 'signup' : 'login';
   const [activeTab, setActiveTab] = useState(normalizedInitialTab);
   const [showAdminNote, setShowAdminNote] = useState(false);
+
+  // State: Email Verification Screen & Resend Cooldown
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState('');
+  const [unconfirmedLoginEmail, setUnconfirmedLoginEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendingEmail, setResendingEmail] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  const handleResendVerification = async (targetEmail) => {
+    const cleanEmail = (targetEmail || '').trim().toLowerCase();
+    if (!cleanEmail || resendCooldown > 0 || resendingEmail) return;
+    setResendingEmail(true);
+    try {
+      await resendConfirmationEmail(cleanEmail);
+      setResendCooldown(60);
+      toast.success(`Verification email resent to ${cleanEmail}. Check your inbox and Spam/Junk folder.`);
+    } catch (err) {
+      toast.error(err?.message || 'Could not resend verification email.');
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
+  // State: Forgot Password & Recovery
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [newRecoveryPassword, setNewRecoveryPassword] = useState('');
+  const [recoverySubmitting, setRecoverySubmitting] = useState(false);
 
   // State: Login Form
   const [loginEmail, setLoginEmail] = useState('');
@@ -108,14 +156,23 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
     }
 
     setLoginSubmitting(true);
+    setUnconfirmedLoginEmail('');
     try {
       const user = await logIn(cleanEmail, loginPassword);
       toast.success(`Welcome back, ${user.name}!`);
       handleSuccessfulAuth(user);
     } catch (err) {
-      const msg = err?.message || 'Login failed.';
-      setLoginError(msg);
-      toast.error(msg);
+      const rawMsg = err?.message || 'Login failed.';
+      if (/email not confirmed/i.test(rawMsg)) {
+        const friendly =
+          'Your NED Cloud email is not verified yet. Please click the verification link in your inbox (or Spam/Junk folder) before signing in.';
+        setUnconfirmedLoginEmail(cleanEmail);
+        setLoginError(friendly);
+        toast.error(friendly);
+      } else {
+        setLoginError(rawMsg);
+        toast.error(rawMsg);
+      }
     } finally {
       setLoginSubmitting(false);
     }
@@ -159,10 +216,10 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
     setSignupSubmitting(true);
     try {
       const user = await signUp(signupName.trim(), signupEmail.trim().toLowerCase(), signupPassword);
-      if (user?.requiresEmailConfirmation) {
-        const msg = 'Account created! Please check your NED email to confirm your account before signing in.';
-        setSignupNotice(msg);
-        toast.success(msg);
+      if (user?.needsEmailConfirmation || user?.requiresEmailConfirmation) {
+        setPendingVerificationEmail(user.email || signupEmail.trim().toLowerCase());
+        setResendCooldown(60);
+        toast.success('Verification email sent! Please check your NED Cloud inbox.');
         return;
       }
       toast.success(`Account created successfully! Welcome, ${user.name}.`);
@@ -175,6 +232,58 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
       setSignupSubmitting(false);
     }
   };
+
+  // Dedicated "Verify your NED Cloud Email" screen when email confirmation is required
+  if (pendingVerificationEmail) {
+    return (
+      <div className="w-full bg-[var(--white)] border border-[var(--line)] rounded-[28px] p-6 sm:p-8 shadow-sm text-center space-y-5">
+        <div className="size-12 rounded-full bg-[var(--mint)] text-[var(--green-900)] flex items-center justify-center mx-auto">
+          <EnvelopeSimple className="size-6" weight="bold" />
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="font-heading font-bold text-2xl text-[var(--ink)]">
+            Verify your NED Cloud Email
+          </h2>
+          <p className="text-xs text-[var(--gray-600)] leading-relaxed">
+            We sent a confirmation link to{' '}
+            <strong className="text-[var(--ink)] break-all">{pendingVerificationEmail}</strong>.
+          </p>
+          <p className="text-xs text-[var(--gray-600)] leading-relaxed">
+            Open your <strong className="text-[var(--ink)]">@cloud.neduet.edu.pk</strong> inbox and click the verification link to activate your account. If you do not see it within a minute, check your <strong>Spam / Junk</strong> folder.
+          </p>
+        </div>
+
+        <div className="space-y-2.5 pt-2">
+          <button
+            type="button"
+            disabled={resendCooldown > 0 || resendingEmail}
+            onClick={() => handleResendVerification(pendingVerificationEmail)}
+            className="w-full py-3 rounded-full bg-[var(--ink)] hover:bg-[#222222] disabled:opacity-50 text-[var(--white)] text-xs font-semibold transition-colors cursor-pointer"
+          >
+            {resendingEmail
+              ? 'Sending...'
+              : resendCooldown > 0
+                ? `Resend verification email (${resendCooldown}s)`
+                : 'Resend verification email'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setLoginEmail(pendingVerificationEmail);
+              setPendingVerificationEmail('');
+              setActiveTab('login');
+            }}
+            className="w-full py-2.5 rounded-full border border-[var(--line)] bg-[var(--white)] hover:bg-[var(--snow)] text-[var(--ink)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <ArrowLeft className="size-3.5" weight="bold" />
+            <span>Back to Sign In</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full bg-[var(--white)] border border-[var(--line)] rounded-[28px] p-6 sm:p-8 shadow-sm">
@@ -209,8 +318,22 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
 
           <form onSubmit={handleLoginSubmit} className="space-y-3.5 text-left">
             {loginError && (
-              <div className="p-3 rounded-[14px] border border-[var(--error)]/40 bg-red-50 text-xs text-[var(--error)] font-medium">
-                {loginError}
+              <div className="p-3 rounded-[14px] border border-[var(--error)]/40 bg-red-50 text-xs text-[var(--error)] font-medium space-y-2">
+                <p>{loginError}</p>
+                {unconfirmedLoginEmail && (
+                  <button
+                    type="button"
+                    disabled={resendCooldown > 0 || resendingEmail}
+                    onClick={() => handleResendVerification(unconfirmedLoginEmail)}
+                    className="px-3.5 py-1.5 rounded-full bg-[var(--ink)] text-white text-[11px] font-semibold hover:bg-[var(--green-900)] disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    {resendingEmail
+                      ? 'Sending...'
+                      : resendCooldown > 0
+                        ? `Resend verification email (${resendCooldown}s)`
+                        : 'Resend verification email'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -383,8 +506,8 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
                   if (signupError) setSignupError('');
                 }}
                 className={`w-full bg-[var(--white)] border rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none ${!isEmailValidDomain
-                    ? 'border-[var(--error)] focus:border-[var(--error)]'
-                    : 'border-[var(--line)] focus:border-[var(--green-600)]'
+                  ? 'border-[var(--error)] focus:border-[var(--error)]'
+                  : 'border-[var(--line)] focus:border-[var(--green-600)]'
                   }`}
               />
               <p
@@ -497,24 +620,139 @@ export function AuthCard({ initialTab = 'login', onAuthSuccess, showBecomeMentor
       {/* Code of Conduct Modal */}
       <CodeOfConductModal open={showCodeModal} onOpenChange={setShowCodeModal} />
 
-      {/* Forgot Password Modal */}
+      {/* Forgot Password Modal (Supabase resetPasswordForEmail) */}
       {showForgotModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="bg-[var(--white)] border border-[var(--line)] rounded-[20px] p-6 max-w-sm w-full space-y-3 text-center">
+          <div className="bg-[var(--white)] border border-[var(--line)] rounded-[20px] p-6 max-w-sm w-full space-y-3 text-left">
             <h3 className="font-heading font-semibold text-lg text-[var(--ink)]">
-              Forgot Password
+              Reset Password
+            </h3>
+            {forgotSent ? (
+              <div className="space-y-3">
+                <p className="text-xs text-[var(--green-900)] bg-[var(--mint)] border border-[var(--green-600)]/30 rounded-[12px] p-3 leading-relaxed">
+                  Password reset link sent to <strong>{forgotEmail}</strong>. Check your inbox to set a new password.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowForgotModal(false);
+                    setForgotSent(false);
+                    setForgotEmail('');
+                    setForgotError('');
+                  }}
+                  className="w-full px-5 py-2.5 rounded-full bg-[var(--ink)] text-[var(--white)] text-xs font-semibold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setForgotError('');
+                  const targetEmail = (forgotEmail || loginEmail).trim().toLowerCase();
+                  if (!isValidEmailSyntax(targetEmail)) {
+                    setForgotError('Please enter a valid email address.');
+                    return;
+                  }
+                  setForgotSubmitting(true);
+                  try {
+                    await resetPassword(targetEmail);
+                    setForgotEmail(targetEmail);
+                    setForgotSent(true);
+                    toast.success('Password reset email sent.');
+                  } catch (err) {
+                    const msg = err?.message || 'Could not send reset email.';
+                    setForgotError(msg);
+                    toast.error(msg);
+                  } finally {
+                    setForgotSubmitting(false);
+                  }
+                }}
+                className="space-y-3"
+              >
+                <p className="text-xs text-[var(--gray-600)] leading-relaxed">
+                  Enter your account email and we will send you a password reset link via Supabase Auth.
+                </p>
+                {forgotError && (
+                  <p className="text-xs text-[var(--error)] font-medium">{forgotError}</p>
+                )}
+                <input
+                  type="email"
+                  placeholder="hasan4801212@cloud.neduet.edu.pk"
+                  value={forgotEmail || loginEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none"
+                />
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowForgotModal(false);
+                      setForgotError('');
+                    }}
+                    className="px-4 py-2 rounded-full border border-[var(--line)] text-[var(--gray-600)] text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={forgotSubmitting}
+                    className="px-5 py-2 rounded-full bg-[var(--ink)] text-[var(--white)] text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                  >
+                    {forgotSubmitting ? 'Sending...' : 'Send Reset Link'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Password Recovery Modal (shown when returning from Supabase reset link) */}
+      {passwordRecoveryMode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (newRecoveryPassword.length < 6) {
+                toast.error('Password must be at least 6 characters.');
+                return;
+              }
+              setRecoverySubmitting(true);
+              try {
+                await updatePassword(newRecoveryPassword);
+                setNewRecoveryPassword('');
+                toast.success('Password updated successfully!');
+              } catch (err) {
+                toast.error(err?.message || 'Could not update password.');
+              } finally {
+                setRecoverySubmitting(false);
+              }
+            }}
+            className="bg-[var(--white)] border border-[var(--line)] rounded-[20px] p-6 max-w-sm w-full space-y-3 text-left"
+          >
+            <h3 className="font-heading font-semibold text-lg text-[var(--ink)]">
+              Set a New Password
             </h3>
             <p className="text-xs text-[var(--gray-600)] leading-relaxed">
-              Please contact your Skill Share campus administrator to reset your password for your NED University account.
+              Choose a new password (at least 6 characters) for your Skill Share account.
             </p>
+            <input
+              type="password"
+              placeholder="New password"
+              value={newRecoveryPassword}
+              onChange={(e) => setNewRecoveryPassword(e.target.value)}
+              className="w-full bg-[var(--white)] border border-[var(--line)] focus:border-[var(--green-600)] rounded-[14px] px-3.5 py-2.5 text-xs text-[var(--ink)] outline-none"
+            />
             <button
-              type="button"
-              onClick={() => setShowForgotModal(false)}
-              className="px-5 py-2 rounded-full bg-[var(--ink)] text-[var(--white)] text-xs font-semibold cursor-pointer"
+              type="submit"
+              disabled={recoverySubmitting}
+              className="w-full py-2.5 rounded-full bg-[var(--ink)] text-[var(--white)] text-xs font-semibold disabled:opacity-60 cursor-pointer"
             >
-              Got it
+              {recoverySubmitting ? 'Updating...' : 'Update Password'}
             </button>
-          </div>
+          </form>
         </div>
       )}
     </div>

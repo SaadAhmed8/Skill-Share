@@ -3,12 +3,27 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: '/Skill-Share/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
-})
+  build: {
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        minify:
+          mode === 'production'
+            ? {
+                compress: {
+                  dropDebugger: true,
+                },
+              }
+            : false,
+      },
+    },
+  },
+}))

@@ -31,3 +31,18 @@ Create a `.env` file in the project root (already listed in `.gitignore`) and co
 - `profiles` — `id` (uuid, PK referencing `auth.users.id`), `full_name` (text), `email` (text), `role` (`'student' | 'mentor' | 'admin'`)
 - `mentors` — `id` (uuid, PK referencing `profiles.id` / `auth.users.id`), `year` (int), `department` (text), `gpa` (numeric), `subjects` (`text[]`), `bio` (text), `availability` (`text[]`), `status` (`'pending' | 'approved' | 'rejected'`), `rejection_reason` (text, nullable)
 
+## Production Deployment & SPA Routing (GitHub Pages)
+
+1. In GitHub (**Settings -> Secrets and variables -> Actions**), add repository secrets:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+   Never add `SUPABASE_SERVICE_ROLE_KEY` or LLM API keys to GitHub Actions frontend build secrets; store those exclusively in **Supabase Edge Functions -> Secrets**.
+2. `.github/workflows/deploy.yml` injects both public `VITE_*` variables during `npm run build`, builds with `base: '/Skill-Share/'` (`vite.config.js`), and copies `dist/index.html` to `dist/404.html` so direct links and page refreshes on `/Skill-Share/mentors`, `/Skill-Share/sessions`, and `/Skill-Share/dashboard` resolve cleanly via React Router (`basename={import.meta.env.BASE_URL}`).
+3. Run tests and the Help RAG evaluation locally before releasing:
+   ```bash
+   npm test
+   npm run eval:rag
+   npm run build
+   ```
+
+

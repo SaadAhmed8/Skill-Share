@@ -1,5 +1,5 @@
 // src/lib/ranking.js
-import { getMentorStats } from './mentorStats';
+import { getMentorStats } from './mentorStats.js';
 
 /**
  * Mentor Ranking Algorithm (Strictly following docs/spec.md Section 4):

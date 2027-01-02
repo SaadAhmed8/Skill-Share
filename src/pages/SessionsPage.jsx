@@ -18,6 +18,7 @@ import {
   CancelSessionModal,
 } from '../components/SessionActionModals';
 import { FeedbackDialog } from '../components/FeedbackDialog';
+import { Skeleton } from '../components/ui/skeleton';
 import { useApp } from '../context/AppContext';
 
 export function SessionsPage() {
@@ -242,7 +243,26 @@ export function SessionsPage() {
 
           {/* Pending Tab */}
           <TabsContent value="pending" className="mt-0">
-            {pendingSessions.length > 0 ? (
+            {sessionsLoading && sessions.length === 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[1, 2].map((idx) => (
+                  <div key={idx} className="rounded-[10px] bg-white border border-[var(--line)] p-5 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="size-11 rounded-full" />
+                      <div className="space-y-2 flex-1">
+                        <Skeleton className="h-4 w-36" />
+                        <Skeleton className="h-3 w-48" />
+                      </div>
+                    </div>
+                    <Skeleton className="h-16 w-full rounded-[6px]" />
+                    <div className="flex justify-between pt-1">
+                      <Skeleton className="h-8 w-28 rounded-[6px]" />
+                      <Skeleton className="h-8 w-24 rounded-[6px]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : pendingSessions.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {pendingSessions.map((session) => (
                   <SessionCard
