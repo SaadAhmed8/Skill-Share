@@ -325,7 +325,13 @@ Deno.serve(async (req: Request) => {
 
     // Deduplicate source citations
     const seenSections = new Set<string>();
-    const citations = [];
+    const citations: Array<{
+      title: string;
+      section: string;
+      category: string;
+      path: string;
+      score: number;
+    }> = [];
     for (const c of chunks) {
       const key = `${c.title}:${c.section}`;
       if (!seenSections.has(key)) {
